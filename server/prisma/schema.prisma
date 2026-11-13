@@ -1,0 +1,381 @@
+// ---------------------------------------------------------------------------
+// MIS-FORM-006 (DMR) digitization - PostgreSQL schema
+// Models mirror the paper form sections:
+//   Branch  -> "Support" sheet reference table (branch -> gateway/subnet/DNS)
+//   User    -> "Filled By User" identity block (AD sync target)
+//   Asset   -> hardware / network / OS / printer / security / software blocks
+//   DmrRequest -> request metadata, problem, engineers and signatures
+// ---------------------------------------------------------------------------
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RequestType {
+  NEW
+  REPAIR
+  REPLACE
+}
+
+enum DmrStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  REJECTED
+}
+
+/// Hardware lifecycle (HAM): IN_STOCK -> ACTIVE (deployed) -> IN_REPAIR ->
+/// REPLACED / RETIRED -> DISPOSED. LOST covers missing/stolen units.
+enum AssetStatus {
+  IN_STOCK
+  ACTIVE
+  IN_REPAIR
+  REPLACED
+  RETIRED
+  DISPOSED
+  LOST
+}
+
+enum OsFamily {
+  WINDOWS
+  LINUX
+  MACOS
+  OTHER
+}
+
+enum OsArch {
+  BIT_32
+  BIT_64
+}
+
+enum CpuVendor {
+  INTEL
+  AMD
+  OTHER
+}
+
+/// Hardware category. PC / NOTEBOOK come from the paper form; the rest let
+/// the register cover every piece of IT hardware (HAM).
+enum DeviceType {
+  PC
+  NOTEBOOK
+  PRINTER
+  MONITOR
+  UPS
+  NETWORK
+  SERVER
+  PERIPHERAL
+  OTHER
+}
+
+enum AssetEventType {
+  CREATED
+  UPDATED
+  STATUS_CHANGE
+  CHECK_OUT
+  CHECK_IN
+  TRANSFER
+  MAINTENANCE
+  DMR
+  IMPORTED
+  DISPOSED
+  NOTE
+}
+
+enum MaintenanceType {
+  REPAIR
+  PREVENTIVE
+  UPGRADE
+  INSPECTION
+  CLEANING
+}
+
+/// Staff logins. The "Filled By User" DMR portal is public; everything an
+/// MIS engineer or admin can touch (asset completion, bulk import) is locked
+/// behind these accounts.
+enum Role {
+  ENGINEER
+  ADMIN
+  PROCUREMENT
+}
+
+model Account {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  role         Role
+  displayName  String
+  email        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+/// Reference data imported from the form's "Support" sheet.
+/// Used for the branch dropdown and to auto-fill network defaults
+/// (the paper form does this with VLOOKUP formulas).
+model Branch {
+  id             String   @id @default(cuid())
+  name           String   @unique
+  code           String?
+  lc             String? // 2-digit location code used in Computer Names (SEID-81…)
+  branchType     String? // site kind from the branch reference: WAREHOUSE, SLS & SVC, SALES, SERVICE…
+  defaultGateway String?
+  defaultSubnet  String?
+  defaultDns     String?
+  users          User[]
+  assets         Asset[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+/// Identity block of the DMR form. Fields marked "AD sync target" are the
+/// ones a future ldapjs integration will populate from Active Directory
+/// (sAMAccountName -> globalId, cn -> userName, mail -> email,
+///  department -> department, physicalDeliveryOfficeName -> branch).
+model User {
+  id                  String     @id @default(cuid())
+  globalId            String?    @unique // "Global ID (GAY)" - AD sync target
+  userName            String // AD sync target
+  email               String?    @unique // AD sync target
+  windowLogin         String? // "Window Login" on the paper form
+  loginPassword       String? // paper-form field; vault/encrypt in production, drop after AD go-live
+  department          String? // AD sync target
+  branchId            String? // AD sync target (office/branch)
+  branch              Branch?    @relation(fields: [branchId], references: [id])
+  adDistinguishedName String? // stored on first AD sync for stable re-matching
+  adLastSyncedAt      DateTime?
+  assets              Asset[]
+  dmrRequests         DmrRequest[]
+  assignments         AssetAssignment[]
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+}
+
+/// One computer / notebook / printer host record ("Diisi Oleh MIS Team" block
+/// plus the network & software checklists).
+model Asset {
+  id           String      @id @default(cuid())
+  computerName String      @unique // "SEID-xxx" on the form
+  deviceType   DeviceType? // PC / NoteBook checkbox on the paper form
+  model        String?
+  cpuVendor    CpuVendor?
+  cpuModel     String?
+  ramGb        Int?
+  serialNumber String?
+  storageC     String? // partition C: size, e.g. "250 GB"
+  storageD     String? // partition D: size
+  macLan       String? // Ethernet/LAN MAC
+  macWireless  String?
+
+  // --- Network setting block ---
+  ipAddress      String?
+  subnetMask     String?
+  defaultGateway String?
+  dnsPrimary     String?
+  dnsSecondary   String?
+  proxy          String?
+  wirelessGroup  String?
+
+  // --- Operating system block ---
+  osFamily   OsFamily?
+  osVersion  String?
+  osArch     OsArch?
+  activated  Boolean?
+  productKey String? // sensitive: restrict via API projection when needed
+
+  // --- Printers (up to 3 rows on the paper form) ---
+  // JSON array: [{ name, type, ip, pin }]
+  printers Json?
+
+  // --- Security & domain block ---
+  joinAd                 Boolean @default(false)
+  createLocalAdminPassword Boolean @default(false)
+  windowsFirewall        Boolean @default(true)
+  bitlocker              Boolean @default(false)
+  remoteDesktop          Boolean @default(false)
+  remoteRadmin           Boolean @default(false)
+  remoteItdm             Boolean @default(false)
+  remoteVnc              Boolean @default(false)
+  remotePin              String?
+  uninstallUnusedApps    Boolean @default(false)
+  copyDataFromOldHdd     Boolean @default(false)
+
+  // --- Software checklist (JSON object, see SoftwareChecklist type) ---
+  software Json?
+
+  status AssetStatus @default(ACTIVE)
+
+  // --- Hardware Asset Management (HAM) ---
+  assetTag         String?   @unique // physical label / QR code, e.g. SEID-AT-00001
+  manufacturer     String?
+  location         String? // room / floor / desk inside the branch
+  costCenter       String?
+  supplier         String?
+  poNumber         String?
+  invoiceNumber    String?
+  purchaseDate     DateTime?
+  purchaseCost     Float? // IDR
+  warrantyExpiry   DateTime?
+  warrantyProvider String?
+  usefulLifeYears  Int? // straight-line depreciation horizon (default 4 = PSAK/tax group 1)
+  salvageValue     Float?
+  deployedAt       DateTime?
+  disposedAt       DateTime?
+  disposalMethod   String?
+  notes            String?
+  // Components / peripherals: a monitor or UPS attached to a PC
+  parentId         String?
+  parent           Asset?    @relation("AssetComponents", fields: [parentId], references: [id], onDelete: SetNull)
+  components       Asset[]   @relation("AssetComponents")
+  // Goods-receipt row from the Procurement register (auto-linked by serial)
+  procurementId    String?   @unique
+  procurement      ProcurementRecord? @relation(fields: [procurementId], references: [id], onDelete: SetNull)
+  events           AssetEvent[]
+  assignments      AssetAssignment[]
+  maintenance      MaintenanceLog[]
+
+  userId   String?
+  user     User?   @relation(fields: [userId], references: [id])
+  branchId String?
+  branch   Branch? @relation(fields: [branchId], references: [id])
+
+  adLastSyncedAt  DateTime?
+  dmrRequests     DmrRequest[]
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([serialNumber])
+  @@index([ipAddress])
+  @@index([status])
+  @@index([deviceType])
+  @@index([warrantyExpiry])
+}
+
+/// Goods-receipt ledger operated by the Procurement team. When a PC / laptop /
+/// printer / IT equipment arrives, procurement records the purchase data here
+/// (PO, invoice, supplier, cost, warranty). MIS then only types the computer
+/// name + serial number: the receipt is linked automatically on serial
+/// (fallback: computer name) and its purchase data is copied to the asset.
+model ProcurementRecord {
+  id               String      @id @default(cuid())
+  deviceType       DeviceType?
+  manufacturer     String?
+  model            String?
+  serialNumber     String? // as read from the box / sticker at goods receipt
+  computerName     String? // optional pre-allocation by procurement
+  supplier         String?
+  poNumber         String?
+  invoiceNumber    String?
+  purchaseDate     DateTime?
+  purchaseCost     Float? // IDR
+  warrantyExpiry   DateTime?
+  warrantyProvider String?
+  usefulLifeYears  Int?
+  salvageValue     Float?
+  notes            String?
+  receivedBy       String?
+  asset            Asset?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@index([serialNumber])
+  @@index([poNumber])
+}
+
+/// Immutable lifecycle / audit trail of an asset (HAM timeline).
+model AssetEvent {
+  id      String         @id @default(cuid())
+  assetId String
+  asset   Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  type    AssetEventType
+  summary String
+  details Json?
+  by      String?
+  at      DateTime       @default(now())
+
+  @@index([assetId, at])
+  @@index([at])
+}
+
+/// Check-out / check-in custody record: who held the asset and when.
+model AssetAssignment {
+  id           String    @id @default(cuid())
+  assetId      String
+  asset        Asset     @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+  assignedAt   DateTime  @default(now())
+  dueBack      DateTime?
+  returnedAt   DateTime?
+  assignedBy   String?
+  returnedBy   String?
+  conditionOut String?
+  conditionIn  String?
+  notes        String?
+
+  @@index([assetId])
+  @@index([userId])
+}
+
+/// Repair / preventive maintenance log; completed REPAIR DMRs land here too.
+model MaintenanceLog {
+  id            String          @id @default(cuid())
+  assetId       String
+  asset         Asset           @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  dmrRequestId  String?
+  dmrRequest    DmrRequest?     @relation(fields: [dmrRequestId], references: [id], onDelete: SetNull)
+  type          MaintenanceType
+  performedAt   DateTime        @default(now())
+  description   String
+  vendor        String?
+  cost          Float?
+  performedBy   String?
+  downtimeHours Float?
+  nextDueAt     DateTime?
+  createdAt     DateTime        @default(now())
+
+  @@index([assetId, performedAt])
+}
+
+/// The request wrapper of MIS-FORM-006: type of work, problem description,
+/// responsible engineer and the four signature slots.
+model DmrRequest {
+  id                String      @id @default(cuid())
+  requestNumber     String      @unique // e.g. DMR-2026-0001
+  requestDate       DateTime    @default(now())
+  requestType       RequestType
+  problem           String?
+  specialRequest    String? // portal: applications / other needs requested by the user
+  requesterEmail    String? // confirmation mail target (the person who filled the form)
+  filledByName      String? // "Nama Pembuat"
+  misEngineer       String?
+  misEngineerId     String? // "No ID" of the engineer
+  status            DmrStatus   @default(PENDING)
+  signatureUser     String?
+  signatureHeadDept String?
+  signatureEngineer String?
+  signatureMisHead  String?
+  result            String? // "Result" block at the bottom of the form
+  /// Timeline of status transitions: [{ status, at, by }]
+  statusHistory     Json?
+  assetId           String?
+  asset             Asset?      @relation(fields: [assetId], references: [id])
+  userId            String?
+  user              User?       @relation(fields: [userId], references: [id])
+  maintenance       MaintenanceLog[]
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+}
+
+/// Runtime-configurable system settings (AD sync, SMTP). Values override the
+/// .env defaults and are editable from the admin Settings page.
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

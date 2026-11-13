@@ -1,0 +1,208 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   Apple-inspired design tokens & motion system
+--------------------------------------------------------------------------- */
+:root {
+  --apple-blue: #0071e3;
+  --apple-blue-hover: #0077ed;
+  --apple-bg: #f5f5f7;
+  --apple-ink: #1d1d1f;
+  --apple-muted: #6e6e73;
+  --apple-line: #d2d2d7;
+  /* keynote-style easing curves */
+  --ease-apple: cubic-bezier(0.16, 1, 0.3, 1); /* expo-out: long deceleration */
+  --ease-soft: cubic-bezier(0.33, 1, 0.68, 1); /* cubic-out: hover micro-motion */
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--apple-bg);
+  color: var(--apple-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgba(0, 113, 227, 0.18);
+}
+
+/* --- keyframes ----------------------------------------------------------- */
+@keyframes hero-word {
+  from { opacity: 0; transform: translateY(34px) scale(0.985); filter: blur(8px); }
+  to   { opacity: 1; transform: none; filter: blur(0); }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(22px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes pop-in {
+  0%   { opacity: 0; transform: scale(0.55); }
+  62%  { opacity: 1; transform: scale(1.07); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes modal-in {
+  from { opacity: 0; transform: scale(0.94) translateY(16px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes shimmer {
+  from { background-position: 0% 50%; }
+  to   { background-position: 100% 50%; }
+}
+
+/* --- scroll reveal (driven by the Layout observer-free reveal system) ----- */
+.will-reveal {
+  opacity: 0;
+  transform: translateY(28px);
+}
+.is-visible {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.75s var(--ease-apple),
+    transform 0.75s var(--ease-apple),
+    box-shadow 0.5s var(--ease-soft);
+  transition-delay: var(--reveal-delay, 0ms);
+}
+
+/* Cards already in view at page load animate via keyframes (no hidden
+   resting state, so they can never get stuck invisible). */
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(26px); }
+  to   { opacity: 1; transform: none; }
+}
+.card-anim {
+  animation: card-in 0.8s var(--ease-apple) both;
+  animation-delay: var(--reveal-delay, 0ms);
+}
+
+/* --- page transition ------------------------------------------------------ */
+.page-enter { animation: fade-up 0.5s var(--ease-apple) both; }
+
+/* --- hero stagger ---------------------------------------------------------- */
+.hero-a { animation: hero-word 0.9s var(--ease-apple) 0.05s both; }
+.hero-b { animation: hero-word 0.9s var(--ease-apple) 0.15s both; }
+.hero-c { animation: hero-word 0.9s var(--ease-apple) 0.27s both; }
+.hero-d { animation: fade-up 0.8s var(--ease-apple) 0.4s both; }
+
+/* --- headline gradient with a slow, subtle sheen ---------------------------- */
+.apple-gradient-text {
+  background: linear-gradient(92deg, #0071e3 0%, #5e5ce6 42%, #64d2ff 78%, #5e5ce6 100%);
+  background-size: 220% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 9s ease-in-out infinite alternate;
+}
+
+/* --- frosted-glass navigation bar ------------------------------------------ */
+.frosted {
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+/* --- soft product-card elevation ------------------------------------------- */
+.apple-card {
+  background: #fff;
+  border-radius: 1.5rem;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.07);
+  transition:
+    transform 0.55s var(--ease-apple),
+    box-shadow 0.55s var(--ease-apple),
+    opacity 0.75s var(--ease-apple);
+}
+/* interactive cards lift slightly on hover */
+.apple-card.lift:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05), 0 22px 48px rgba(0, 0, 0, 0.11);
+}
+
+/* --- modal motion ----------------------------------------------------------- */
+.modal-backdrop { animation: fade-in 0.28s ease both; }
+.modal-panel { animation: modal-in 0.5s var(--ease-apple) both; }
+
+/* --- stepper motion ---------------------------------------------------------- */
+.step-line { transition: background-color 0.7s var(--ease-apple); }
+.step-dot-done { animation: pop-in 0.5s var(--ease-apple) both; }
+.pop { animation: pop-in 0.6s var(--ease-apple) both; }
+
+/* --- timeline dot entrance ------------------------------------------------------ */
+.timeline-dot { animation: pop-in 0.45s var(--ease-apple) both; }
+
+/* --- HAM charts: bars / columns grow from zero ---------------------------------- */
+@keyframes bar-grow {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+@keyframes col-grow {
+  from { transform: scaleY(0); }
+  to   { transform: scaleY(1); }
+}
+.bar-grow { transform-origin: left center; animation: bar-grow 1s var(--ease-apple) both; }
+.col-grow { transform-origin: bottom center; animation: col-grow 0.9s var(--ease-apple) both; }
+
+/* segmented tab control (asset profile) */
+.seg-tab { transition: color 0.25s var(--ease-soft), background-color 0.35s var(--ease-apple), box-shadow 0.35s var(--ease-apple); }
+
+/* --- printable asset labels (profile-driven, vector barcodes) ---------------- */
+.label-face {
+  position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: #fff;
+  color: #000;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.qr-svg { display: inline-block; flex: none; }
+.qr-svg svg { display: block; width: 100%; height: 100%; }
+.c128-svg { display: block; }
+@media print {
+  @page { margin: 8mm; }
+  body { background: #fff; }
+  header, footer, .no-print { display: none !important; }
+  main { max-width: none !important; padding: 0 !important; }
+  .page-enter, .card-anim, .will-reveal, .is-visible { animation: none !important; opacity: 1 !important; transform: none !important; }
+  /* One die-cut label per printed page; the injected @page sets the stock size. */
+  .print-sheet { display: block !important; margin: 0 !important; }
+  .print-sheet .label-cell { break-after: page; page-break-after: always; }
+  .print-sheet .label-cell:last-child { break-after: auto; page-break-after: auto; }
+  .label-face { box-shadow: none !important; border: 0 !important; border-radius: 0 !important; }
+}
+
+/* --- staggered table row entrance ------------------------------------------------ */
+.stagger-rows tbody tr { animation: fade-up 0.5s var(--ease-apple) both; }
+.stagger-rows tbody tr:nth-child(1)  { animation-delay: 0.04s; }
+.stagger-rows tbody tr:nth-child(2)  { animation-delay: 0.08s; }
+.stagger-rows tbody tr:nth-child(3)  { animation-delay: 0.12s; }
+.stagger-rows tbody tr:nth-child(4)  { animation-delay: 0.16s; }
+.stagger-rows tbody tr:nth-child(5)  { animation-delay: 0.2s; }
+.stagger-rows tbody tr:nth-child(6)  { animation-delay: 0.24s; }
+.stagger-rows tbody tr:nth-child(7)  { animation-delay: 0.28s; }
+.stagger-rows tbody tr:nth-child(8)  { animation-delay: 0.32s; }
+.stagger-rows tbody tr:nth-child(9)  { animation-delay: 0.36s; }
+.stagger-rows tbody tr:nth-child(10) { animation-delay: 0.4s; }
+.stagger-rows tbody tr:nth-child(11) { animation-delay: 0.44s; }
+.stagger-rows tbody tr:nth-child(n+12) { animation-delay: 0.48s; }
+
+/* --- respect reduced-motion ------------------------------------------------------ */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    transition-delay: 0ms !important;
+  }
+  .will-reveal { opacity: 1; transform: none; }
+}

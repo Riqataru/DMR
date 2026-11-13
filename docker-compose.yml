@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dmr-postgres
+    environment:
+      POSTGRES_USER: dmr
+      POSTGRES_PASSWORD: dmr
+      POSTGRES_DB: dmr
+    ports:
+      # 5433 on the host to avoid clashing with a locally installed PostgreSQL
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dmr -d dmr"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
