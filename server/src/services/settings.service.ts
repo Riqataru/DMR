@@ -6,12 +6,13 @@ import { prisma } from '../lib/prisma.js';
 // app works out of the box and stays configurable without a redeploy.
 // ---------------------------------------------------------------------------
 
-export const SETTING_GROUPS = ['ad', 'mail'] as const;
+export const SETTING_GROUPS = ['ad', 'mail', 'osticket'] as const;
 export type SettingGroup = (typeof SETTING_GROUPS)[number];
 
 export const SETTING_KEYS: Record<SettingGroup, string[]> = {
   ad: ['ad.enabled', 'ad.url', 'ad.bindDn', 'ad.bindPassword', 'ad.baseDn', 'ad.domain'],
   mail: ['mail.host', 'mail.port', 'mail.user', 'mail.pass', 'mail.from', 'mail.helpdesk'],
+  osticket: ['osticket.url', 'osticket.apiKey'],
 };
 
 const ALL_KEYS = Object.values(SETTING_KEYS).flat();
@@ -42,6 +43,10 @@ function envFallback(key: string): string {
       return process.env.MAIL_FROM || 'MIS Notification <mis-noreply@seid.sharp-world.com>';
     case 'mail.helpdesk':
       return process.env.HELPDESK_MAIL || 'helpdesk@sharp.co.id';
+    case 'osticket.url':
+      return process.env.OSTICKET_URL || '';
+    case 'osticket.apiKey':
+      return process.env.OSTICKET_API_KEY || '';
     default:
       return '';
   }
@@ -71,6 +76,7 @@ export function publicView(map: SettingsMap): SettingsMap {
   const view = { ...map };
   if (view['ad.bindPassword']) view['ad.bindPassword'] = '••••••••';
   if (view['mail.pass']) view['mail.pass'] = '••••••••';
+  if (view['osticket.apiKey']) view['osticket.apiKey'] = '••••••••';
   return view;
 }
 
@@ -80,7 +86,8 @@ export async function applySettingsPatch(group: SettingGroup, submitted: Setting
   for (const key of SETTING_KEYS[group]) {
     if (!(key in submitted)) continue;
     let value = submitted[key] ?? '';
-    if ((key === 'ad.bindPassword' || key === 'mail.pass') && (value === '' || value === '••••••••')) {
+    // The masked placeholder means "unchanged"; an empty submit clears the secret.
+    if ((key === 'ad.bindPassword' || key === 'mail.pass' || key === 'osticket.apiKey') && value === '••••••••') {
       value = current[key];
     }
     patch[key] = value;

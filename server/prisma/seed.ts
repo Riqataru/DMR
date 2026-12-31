@@ -111,6 +111,19 @@ async function main() {
       passwordHash: await hashPassword('procure123'),
     },
   });
+  // General-user login (files Wi-Fi / Share Folder requests, follows own status).
+  // E-mail matches the demo identity below so "My requests" has content.
+  await prisma.account.upsert({
+    where: { username: 'user' },
+    update: {},
+    create: {
+      username: 'user',
+      displayName: 'Budi Santoso',
+      role: 'USER',
+      email: 'budi.santoso@seid.sharp-world.com',
+      passwordHash: await hashPassword('user123'),
+    },
+  });
 
   const demoCount = await prisma.asset.count();
   if (demoCount === 0) {

@@ -16,13 +16,13 @@ const accountSchema = z.object({
   password: z.string().min(8, 'Password must be at least 8 characters'),
   displayName: z.string().trim().min(1),
   email: z.string().trim().email().nullish(),
-  role: z.enum(['ENGINEER', 'ADMIN', 'PROCUREMENT']),
+  role: z.enum(['USER', 'ENGINEER', 'ADMIN', 'PROCUREMENT']),
 });
 
 const patchSchema = z.object({
   displayName: z.string().trim().min(1).nullish(),
   email: z.string().trim().email().or(z.literal('')).nullish(),
-  role: z.enum(['ENGINEER', 'ADMIN', 'PROCUREMENT']).nullish(),
+  role: z.enum(['USER', 'ENGINEER', 'ADMIN', 'PROCUREMENT']).nullish(),
   password: z.string().min(8).nullish(),
 });
 

@@ -10,6 +10,8 @@ interface AuthState {
   isAdmin: boolean;
   isMis: boolean;
   isProcurement: boolean;
+  /** General employee login: files requests and follows their own status. */
+  isUser: boolean;
 }
 
 const AuthContext = createContext<AuthState>({
@@ -21,6 +23,7 @@ const AuthContext = createContext<AuthState>({
   isAdmin: false,
   isMis: false,
   isProcurement: false,
+  isUser: false,
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -66,6 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAdmin: account?.role === 'ADMIN',
       isMis: account?.role === 'ENGINEER' || account?.role === 'ADMIN',
       isProcurement: account?.role === 'PROCUREMENT',
+      isUser: account?.role === 'USER',
     }),
     [account, ready],
   );

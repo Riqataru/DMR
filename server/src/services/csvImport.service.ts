@@ -51,7 +51,7 @@ const enumOf = (map: Record<string, string>, value: string | undefined) =>
   value ? map[value.trim().toLowerCase().replace(/[\s-]+/g, '_')] ?? undefined : undefined;
 
 /** Resolve branch by name or code, auto-provisioning unknown branches (AD sync friendliness). */
-async function resolveBranch(nameOrCode: string | undefined): Promise<string | null> {
+export async function resolveBranch(nameOrCode: string | undefined): Promise<string | null> {
   if (!nameOrCode) return null;
   const found = await prisma.branch.findFirst({
     where: { OR: [{ name: { equals: nameOrCode, mode: 'insensitive' } }, { code: { equals: nameOrCode, mode: 'insensitive' } }] },
@@ -62,7 +62,7 @@ async function resolveBranch(nameOrCode: string | undefined): Promise<string | n
 }
 
 /** Resolve the identity block: match by Global ID, then e-mail, then create. */
-async function resolveUser(row: CsvRow, branchId: string | null) {
+export async function resolveUser(row: CsvRow, branchId: string | null) {
   const globalId = str(row, 'globalId');
   const email = str(row, 'email');
   const userName = str(row, 'userName');
@@ -183,6 +183,72 @@ function rowToAssetPayload(row: CsvRow): Record<string, unknown> {
   return p;
 }
 
+export type RowOutcome = 'created' | 'updated' | 'skipped' | 'failed';
+
+/**
+ * Upsert one CSV row: match an existing asset by Computer Name then Serial
+ * Number (UPDATE), or insert it when unmatched (INSERT). Shared by the bulk
+ * import endpoint and the AD-prep sync endpoint (/api/sync/csv).
+ */
+export async function upsertAssetRow(
+  row: CsvRow, mode: ImportMode, by: string,
+): Promise<{ outcome: RowOutcome; reason?: string; computerName?: string }> {
+  const computerName = str(row, 'computerName');
+  const serialNumber = str(row, 'serialNumber');
+  try {
+    if (!computerName && !serialNumber) {
+      return { outcome: 'failed', computerName, reason: 'Row needs "Computer Name" or "Serial Number" to match/create' };
+    }
+
+    // 1) locate existing asset by computer name, then serial number
+    const existing = computerName
+      ? await prisma.asset.findFirst({ where: { computerName: { equals: computerName, mode: 'insensitive' } } })
+      : null;
+    const matched =
+      existing ??
+      (serialNumber
+        ? await prisma.asset.findFirst({ where: { serialNumber: { equals: serialNumber, mode: 'insensitive' } } })
+        : null);
+
+    const branchId = await resolveBranch(str(row, 'branch'));
+    const payload = rowToAssetPayload(row);
+    delete payload.computerName; // never rename via bulk update unless creating
+    if (branchId) payload.branchId = branchId;
+
+    if (matched) {
+      if (mode === 'create') return { outcome: 'skipped', computerName };
+      const user = await resolveUser(row, branchId);
+      if (payload.assetTag && payload.assetTag === matched.assetTag) delete payload.assetTag;
+      await prisma.asset.update({
+        where: { id: matched.id },
+        data: { ...payload, userId: user?.id ?? undefined, adLastSyncedAt: new Date() },
+      });
+      await logEvent(matched.id, 'IMPORTED', `Updated from CSV (${Object.keys(payload).length} column(s))`, by);
+      await linkAssetToReceipt(matched.id, by);
+      return { outcome: 'updated', computerName };
+    }
+    if (mode === 'update') return { outcome: 'skipped', computerName };
+    if (!computerName) return { outcome: 'failed', computerName, reason: 'New records require "Computer Name"' };
+    const user = await resolveUser(row, branchId);
+    const created = await prisma.asset.create({
+      data: {
+        computerName,
+        ...payload,
+        assetTag: (payload.assetTag as string | undefined) ?? (await nextAssetTag()),
+        usefulLifeYears: (payload.usefulLifeYears as number | undefined) ?? 4,
+        deployedAt: user ? new Date() : null,
+        userId: user?.id ?? null,
+      },
+    });
+    if (user) await prisma.assetAssignment.create({ data: { assetId: created.id, userId: user.id, assignedBy: by, notes: 'CSV import' } });
+    await logEvent(created.id, 'IMPORTED', `Created from CSV as ${created.computerName}`, by);
+    await linkAssetToReceipt(created.id, by);
+    return { outcome: 'created', computerName };
+  } catch (err) {
+    return { outcome: 'failed', computerName, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export async function importAssetsFromCsv(buffer: Buffer, mode: ImportMode, by = 'CSV import'): Promise<ImportReport> {
   const { rows, headers } = await parseCsvBuffer(buffer);
   const report: ImportReport = {
@@ -196,77 +262,11 @@ export async function importAssetsFromCsv(buffer: Buffer, mode: ImportMode, by =
   };
 
   for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const rowNum = i + 2; // + header row, 1-based like Excel
-    try {
-      const computerName = str(row, 'computerName');
-      const serialNumber = str(row, 'serialNumber');
-      if (!computerName && !serialNumber) {
-        report.failed.push({ row: rowNum, reason: 'Row needs "Computer Name" or "Serial Number" to match/create' });
-        continue;
-      }
-
-      // 1) locate existing asset by computer name, then serial number
-      const existing = computerName
-        ? await prisma.asset.findFirst({ where: { computerName: { equals: computerName, mode: 'insensitive' } } })
-        : null;
-      const matched =
-        existing ??
-        (serialNumber
-          ? await prisma.asset.findFirst({ where: { serialNumber: { equals: serialNumber, mode: 'insensitive' } } })
-          : null);
-
-      const branchId = await resolveBranch(str(row, 'branch'));
-      const payload = rowToAssetPayload(row);
-      delete payload.computerName; // never rename via bulk update unless creating
-      if (branchId) payload.branchId = branchId;
-
-      if (matched) {
-        if (mode === 'create') {
-          report.skipped++;
-          continue;
-        }
-        const user = await resolveUser(row, branchId);
-        if (payload.assetTag && payload.assetTag === matched.assetTag) delete payload.assetTag;
-        await prisma.asset.update({
-          where: { id: matched.id },
-          data: { ...payload, userId: user?.id ?? undefined, adLastSyncedAt: new Date() },
-        });
-        await logEvent(matched.id, 'IMPORTED', `Updated from CSV (${Object.keys(payload).length} column(s))`, by);
-        await linkAssetToReceipt(matched.id, by);
-        report.updated++;
-      } else {
-        if (mode === 'update') {
-          report.skipped++;
-          continue;
-        }
-        if (!computerName) {
-          report.failed.push({ row: rowNum, computerName, reason: 'New records require "Computer Name"' });
-          continue;
-        }
-        const user = await resolveUser(row, branchId);
-        const created = await prisma.asset.create({
-          data: {
-            computerName,
-            ...payload,
-            assetTag: (payload.assetTag as string | undefined) ?? (await nextAssetTag()),
-            usefulLifeYears: (payload.usefulLifeYears as number | undefined) ?? 4,
-            deployedAt: user ? new Date() : null,
-            userId: user?.id ?? null,
-          },
-        });
-        if (user) await prisma.assetAssignment.create({ data: { assetId: created.id, userId: user.id, assignedBy: by, notes: 'CSV import' } });
-        await logEvent(created.id, 'IMPORTED', `Created from CSV as ${created.computerName}`, by);
-        await linkAssetToReceipt(created.id, by);
-        report.created++;
-      }
-    } catch (err) {
-      report.failed.push({
-        row: rowNum,
-        computerName: str(row, 'computerName'),
-        reason: err instanceof Error ? err.message : String(err),
-      });
-    }
+    const res = await upsertAssetRow(rows[i], mode, by);
+    if (res.outcome === 'created') report.created++;
+    else if (res.outcome === 'updated') report.updated++;
+    else if (res.outcome === 'skipped') report.skipped++;
+    else report.failed.push({ row: i + 2, computerName: res.computerName, reason: res.reason ?? 'Unknown error' });
   }
   return report;
 }

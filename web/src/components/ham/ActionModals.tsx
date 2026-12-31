@@ -5,6 +5,7 @@ import type { Asset, AssetRef, Branch, DeviceType, MaintenanceType, User } from 
 import { Button, Check, Field, Modal, Select, TextArea, TextInput } from '../ui';
 import { CATEGORIES, MAINTENANCE_TYPES, STATUSES, isoDay, statusMeta } from '../../lib/ham';
 import { CategoryIcon } from './charts';
+import DeptSelect from '../DeptSelect';
 
 // Lifecycle action dialogs for the Asset 360° page. Each is mounted only while
 // open, so form state always starts fresh.
@@ -146,7 +147,7 @@ export function CheckOutModal({ asset, onClose, onDone }: ActionProps) {
             <TextInput type="email" value={holder.email} onChange={(e) => setHolder({ ...holder, email: e.target.value })} />
           </Field>
           <Field label="Department">
-            <TextInput value={holder.department} onChange={(e) => setHolder({ ...holder, department: e.target.value })} />
+            <DeptSelect value={holder.department} onChange={(d) => setHolder({ ...holder, department: d })} />
           </Field>
         </div>
       )}

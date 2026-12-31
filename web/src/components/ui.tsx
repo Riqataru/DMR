@@ -1,4 +1,5 @@
 import { forwardRef, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Controller, type Control, type Path } from 'react-hook-form';
 
 // Apple-style UI primitives shared by every page.
@@ -16,7 +17,7 @@ export function Field({ label, required, children, className = '' }: { label: st
 }
 
 export const inputCls =
-  'w-full rounded-xl border border-[#d2d2d7] bg-white px-4 py-2.5 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none transition-[border-color,box-shadow,background-color] duration-300 placeholder:text-[#aeaeb2] focus:border-[#0071e3] focus:ring-4 focus:ring-[#0071e3]/15 disabled:bg-[#f5f5f7]';
+  'w-full rounded-xl border border-[#d2d2d7] bg-white px-4 py-2.5 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none transition-[border-color,box-shadow,background-color] duration-300 placeholder:text-[#aeaeb2] focus:border-[#0071e3] focus:ring-4 focus:ring-[#0071e3]/15 disabled:bg-[#f5f5f7] disabled:text-[#86868b] disabled:cursor-not-allowed disabled:shadow-none';
 
 // forwardRef is required: react-hook-form's register() passes a ref that must
 // reach the underlying DOM node, otherwise field values are never read.
@@ -188,22 +189,36 @@ export function Badge({ tone = 'slate', children }: { tone?: 'green' | 'amber' |
 }
 
 export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean }) {
-  if (!open) return null;
   return (
-    <div className="modal-backdrop fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 backdrop-blur-sm sm:p-10" onMouseDown={onClose}>
-      <div
-        className={`modal-panel w-full ${wide ? 'max-w-4xl' : 'max-w-xl'} rounded-3xl bg-white p-6 shadow-2xl sm:p-8`}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="mb-5 flex items-start justify-between gap-4">
-          <h2 className="text-[22px] font-semibold tracking-tight text-[#1d1d1f]">{title}</h2>
-          <button onClick={onClose} className="rounded-full bg-[#f5f5f7] px-2.5 py-1 text-[13px] text-[#6e6e73] transition-all duration-200 hover:rotate-90 hover:bg-[#e8e8ed]">
-            ✕
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 backdrop-blur-sm sm:p-10"
+          onMouseDown={onClose}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+        >
+          <motion.div
+            className={`w-full ${wide ? 'max-w-4xl' : 'max-w-xl'} rounded-3xl bg-white p-6 shadow-2xl sm:p-8`}
+            onMouseDown={(e) => e.stopPropagation()}
+            initial={{ opacity: 0, y: 36, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 24, scale: 0.98 }}
+            transition={{ type: 'spring', bounce: 0.22, duration: 0.5 }}
+          >
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <h2 className="text-[22px] font-semibold tracking-tight text-[#1d1d1f]">{title}</h2>
+              <button onClick={onClose} className="rounded-full bg-[#f5f5f7] px-2.5 py-1 text-[13px] text-[#6e6e73] transition-all duration-200 hover:rotate-90 hover:bg-[#e8e8ed]">
+                ✕
+              </button>
+            </div>
+            {children}
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 

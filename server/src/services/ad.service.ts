@@ -20,6 +20,9 @@ interface LdapEntry {
   [key: string]: unknown;
 }
 
+/** Background refresh cadence: the server re-pulls the directory every 5 minutes. */
+export const AD_SYNC_INTERVAL_MINUTES = 5;
+
 export const AD_ATTRIBUTE_MAP = {
   sAMAccountName: 'globalId', // Global ID (GAY)
   cn: 'userName',
@@ -60,6 +63,7 @@ export async function adStatus() {
     baseDn: cfg.baseDn || null,
     domain: cfg.domain,
     attributeMap: AD_ATTRIBUTE_MAP,
+    autoSyncMinutes: AD_SYNC_INTERVAL_MINUTES,
     message: configured
       ? 'AD sync is enabled and configured. Use “Test connection” on the Settings page, then trigger a sync.'
       : 'AD not configured yet. Set the connection on the Settings page (or AD_* env vars). Meanwhile use CSV import with an AD export.',

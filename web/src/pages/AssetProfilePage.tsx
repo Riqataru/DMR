@@ -18,6 +18,7 @@ import { Badge, Button } from '../components/ui';
 import {
   EVENT_META, categoryMeta, makeModel, fmtDate, fmtDateTime, rupiah, statusMeta, timeAgo,
 } from '../lib/ham';
+import { autoBaseUrl, migrateProfile, publicBase } from '../lib/labelProfiles';
 import type { AssetProfile } from '../types';
 
 type Tab = 'overview' | 'custody' | 'maintenance' | 'finance' | 'timeline' | 'components';
@@ -105,6 +106,27 @@ export default function AssetProfilePage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // The on-screen QR mirrors the printed label: it encodes the active label
+  // profile's public base URL (so a scan from any phone reaches the app),
+  // falling back to this browser's address.
+  const [qrBase, setQrBase] = useState(window.location.origin);
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      api.labelProfiles.get(),
+      api.netHost().catch(() => null),
+    ])
+      .then(([s, net]) => {
+        if (!alive) return;
+        const active = s.profiles.find((p) => p.id === s.activeId) ?? s.profiles[0];
+        if (active) {
+          setQrBase(publicBase(migrateProfile(active), window.location.origin, autoBaseUrl(net?.preferred ?? null, window.location.origin)));
+        }
+      })
+      .catch(() => { /* keep browser origin */ });
+    return () => { alive = false; };
+  }, []);
 
   const done = () => {
     setAction(null);
@@ -196,8 +218,11 @@ export default function AssetProfilePage() {
           </div>
           <div className="hidden shrink-0 flex-col items-center gap-1.5 sm:flex">
             <div className="rounded-2xl border border-[#e8e8ed] bg-white p-3">
-              <QrCode value={`${window.location.origin}/assets/${a.id}`} size={104} />
+              <QrCode value={`${qrBase}/assets/${a.id}`} size={104} />
             </div>
+            <span className="max-w-[128px] truncate text-center font-mono text-[10px] text-[#86868b]" title={qrBase}>
+              {qrBase.replace(/^https?:\/\//, '')}
+            </span>
             <span className="text-[11px] text-[#86868b]">Scan to open</span>
           </div>
         </div>

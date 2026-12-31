@@ -91,7 +91,8 @@ function buildAssetPayload(f: FormValues) {
       globalId: nil(f.user.globalId),
       userName: nil(f.user.userName),
       email: nil(f.user.email),
-      windowLogin: nil(f.user.windowLogin),
+      // Windows login is the Global ID (single identity at SEID)
+      windowLogin: nil(f.user.globalId),
       department: nil(f.user.department),
       branchId: f.user.branchId || null,
     },
@@ -148,7 +149,7 @@ export default function DmrFormPage() {
 
   const tabs = useMemo(
     () => [
-      { label: '1 · User & Branch', node: <UserSection form={form} branches={branches} /> },
+      { label: '1 · User & Site', node: <UserSection form={form} branches={branches} /> },
       { label: '2 · Hardware', node: <HardwareSection form={form} branches={branches} /> },
       { label: '3 · Network & OS', node: <NetworkSection form={form} branches={branches} /> },
       { label: '4 · Printers & Security', node: <PrinterSecuritySection form={form} branches={branches} /> },

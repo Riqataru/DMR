@@ -4,9 +4,9 @@ import { LabelLayoutEditor } from '../components/ham/LabelLayoutEditor';
 import { LabelPreview, SAMPLE_ITEM } from '../components/ham/LabelPreview';
 import { Badge, Button, Check, Field, PageHero, SectionCard, Select, TextInput } from '../components/ui';
 import {
-  LINE_LABELS, cloneProfile, fallbackStore, fitWarnings, migrateProfile, newProfileId,
-  qrPayload,
-  type LabelLine, type LabelProfile, type LabelProfileStore, type LineKey,
+  AUTO_BASE, LINE_LABELS, SIZE_PT_MAX, SIZE_PT_MIN, alignLines, autoBaseUrl, cloneProfile, fallbackStore,
+  fitWarnings, migrateProfile, newProfileId, publicBase, qrPayload,
+  type AlignMode, type LabelLine, type LabelProfile, type LabelProfileStore, type LineKey, type TextAlign,
 } from '../lib/labelProfiles';
 
 // ---------------------------------------------------------------------------
@@ -16,6 +16,16 @@ import {
 // ---------------------------------------------------------------------------
 
 const LINE_ORDER: LineKey[] = ['name', 'model', 'sn', 'branch', 'holder'];
+
+const ALIGN_TOOLS: { mode: AlignMode; label: string; hint: string }[] = [
+  { mode: 'left', label: 'Align left', hint: 'Line up the left edges of all visible text boxes' },
+  { mode: 'centerX', label: 'Align centres', hint: 'Line up the horizontal centres of all visible text boxes' },
+  { mode: 'right', label: 'Align right', hint: 'Line up the right edges of all visible text boxes' },
+  { mode: 'top', label: 'Align tops', hint: 'Line up the top edges of all visible text boxes' },
+  { mode: 'middleY', label: 'Align middles', hint: 'Line up the vertical centres of all visible text boxes' },
+  { mode: 'bottom', label: 'Align bottoms', hint: 'Line up the bottom edges of all visible text boxes' },
+  { mode: 'distributeY', label: 'Spread vertically', hint: 'Equal vertical spacing between the visible text boxes' },
+];
 
 function Num({ value, onChange, min, max, step = 0.5, suffix }: {
   value: number; onChange: (v: number) => void; min: number; max: number; step?: number; suffix?: string;
@@ -41,7 +51,12 @@ export default function LabelSettingsPage() {
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const [upgraded, setUpgraded] = useState(false);
+  const [netPreferred, setNetPreferred] = useState<string | null>(null);
   const origin = window.location.origin;
+
+  useEffect(() => {
+    api.netHost().then((n) => setNetPreferred(n.preferred)).catch(() => setNetPreferred(null));
+  }, []);
 
   useEffect(() => {
     api.labelProfiles.get()
@@ -60,6 +75,8 @@ export default function LabelSettingsPage() {
   const profile = store?.profiles.find((p) => p.id === selectedId) ?? store?.profiles[0];
   const dirty = upgraded || (store !== null && JSON.stringify(store) !== savedJson);
   const warnings = useMemo(() => (profile ? fitWarnings(profile) : []), [profile]);
+  const autoBase = useMemo(() => autoBaseUrl(netPreferred, origin), [netPreferred, origin]);
+  const qrBase = profile ? publicBase(profile, origin, autoBase) : origin;
 
   const update = (fn: (p: LabelProfile) => LabelProfile) => {
     setStore((s) => s && ({ ...s, profiles: s.profiles.map((p) => (p.id === (profile?.id ?? '') ? fn(p) : p)) }));
@@ -216,8 +233,54 @@ export default function LabelSettingsPage() {
                       <TextInput value={profile.qr.custom} onChange={(e) => update((p) => ({ ...p, qr: { ...p.qr, custom: e.target.value } }))} />
                     </Field>
                   )}
-                  <p className="self-end pb-1 font-mono text-[11px] text-[#86868b]">{qrPayload(profile, SAMPLE_ITEM, origin)}</p>
+                  <Field label="Base URL in QR links" className="sm:col-span-2">
+                    <Select
+                      value={profile.qr.baseUrl.trim() === AUTO_BASE ? 'auto' : profile.qr.baseUrl.trim() ? 'custom' : 'browser'}
+                      onChange={(e) => {
+                        const mode = e.target.value;
+                        update((p) => ({
+                          ...p,
+                          qr: {
+                            ...p.qr,
+                            baseUrl: mode === 'auto' ? AUTO_BASE : mode === 'browser' ? '' : (autoBase ?? origin),
+                          },
+                        }));
+                      }}
+                    >
+                      <option value="auto">Auto — this server's current network address (follows the host)</option>
+                      <option value="browser">This browser's address (whatever URL you opened)</option>
+                      <option value="custom">Fixed address (hostname / reverse proxy)</option>
+                    </Select>
+                  </Field>
+                  {profile.qr.baseUrl.trim() !== AUTO_BASE && profile.qr.baseUrl.trim() !== '' && (
+                    <Field label="Fixed base URL" className="sm:col-span-2">
+                      <TextInput
+                        value={profile.qr.baseUrl}
+                        onChange={(e) => update((p) => ({ ...p, qr: { ...p.qr, baseUrl: e.target.value } }))}
+                        placeholder="https://mis.seid.sharp-world.com"
+                        className="font-mono"
+                      />
+                    </Field>
+                  )}
+                  <div className="sm:col-span-2">
+                    <p className="text-[12px] font-medium text-[#6e6e73]">QR links resolve right now to</p>
+                    <p className="mt-1 font-mono text-[12px] font-semibold text-[#0071e3]">{qrPayload(profile, SAMPLE_ITEM, origin, autoBase)}</p>
+                    {profile.qr.baseUrl.trim() === AUTO_BASE && (
+                      <p className="mt-1 text-[11px] leading-relaxed text-[#86868b]">
+                        Auto reads the server's live address ({netPreferred ?? 'none reported'}) on every page load and
+                        keeps the port you browse on — labels stay scannable after the host changes network.
+                        {netPreferred ? '' : ' The server reported no LAN address, so the browser address is used.'}
+                      </p>
+                    )}
+                  </div>
                 </div>
+              )}
+              {(qrBase.includes('localhost') || qrBase.includes('127.0.0.1')) && (
+                <p className="rounded-xl bg-[#fff6e5] px-4 py-2.5 text-[12px] font-medium leading-relaxed text-[#8a5b00]">
+                  The QR would encode {qrBase} — phones and other PCs cannot open localhost. Switch the base URL to
+                  “Auto” (uses this machine's current network address, {netPreferred ?? 'unavailable'}) or a fixed
+                  hostname so every printed label stays scannable.
+                </p>
               )}
               <p className="text-[12px] leading-relaxed text-[#86868b]">
                 Rule of thumb for 203 dpi: keep the symbol ≥ 15 mm and ECC M or lower so modules stay ≥ 6 dots and scan
@@ -238,7 +301,7 @@ export default function LabelSettingsPage() {
                     <Check label="Bold" checked={line.bold} onChange={(v) => setLine(key, { bold: v })} />
                     <span className="flex items-center gap-1.5">
                       <span className="text-[12px] text-[#6e6e73]">Size</span>
-                      <Num value={line.sizePt} min={4} max={14} step={0.5} onChange={(v) => setLine(key, { sizePt: v })} suffix="pt" />
+                      <Num value={line.sizePt} min={SIZE_PT_MIN} max={SIZE_PT_MAX} step={0.5} onChange={(v) => setLine(key, { sizePt: v })} suffix="pt" />
                     </span>
                     <span className="flex items-center gap-1.5">
                       <span className="text-[12px] text-[#6e6e73]">X</span>
@@ -247,6 +310,26 @@ export default function LabelSettingsPage() {
                     <span className="flex items-center gap-1.5">
                       <span className="text-[12px] text-[#6e6e73]">Y</span>
                       <Num value={line.yMm} min={0} max={profile.heightMm} onChange={(v) => setLine(key, { yMm: v })} suffix="mm" />
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-[12px] text-[#6e6e73]">Rotate</span>
+                      <Num value={line.rotation} min={-180} max={180} step={15} onChange={(v) => setLine(key, { rotation: v })} suffix="°" />
+                      <button
+                        type="button"
+                        title="Rotate this text box 90° clockwise"
+                        onClick={() => setLine(key, { rotation: (line.rotation + 90) % 360 })}
+                        className="rounded-full border border-[#d2d2d7] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1d1d1f] transition hover:border-[#0071e3]/60 hover:text-[#0071e3]"
+                      >
+                        +90°
+                      </button>
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-[12px] text-[#6e6e73]">Align</span>
+                      <Select value={line.align} onChange={(e) => setLine(key, { align: e.target.value as TextAlign })} className="!w-24">
+                        <option value="left">left</option>
+                        <option value="center">center</option>
+                        <option value="right">right</option>
+                      </Select>
                     </span>
                   </div>
                 );
@@ -262,10 +345,25 @@ export default function LabelSettingsPage() {
         title="Live preview"
         subtitle={`True scale at ${profile.dpi} dpi — ${profile.widthMm} × ${profile.heightMm} mm${warnings.length ? ` · ${warnings.length} fit warning${warnings.length === 1 ? '' : 's'}` : ' · fits the stock'}`}
       >
-        <div className="no-print mb-4 flex items-center gap-3">
+        <div className="no-print mb-4 flex flex-wrap items-center gap-3">
           <span className="text-[12px] font-medium text-[#6e6e73]">Zoom</span>
-          <input type="range" min={1} max={5} step={0.5} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="w-48 accent-[#0071e3]" />
+          <input type="range" min={1} max={5} step={0.5} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="w-40 accent-[#0071e3]" />
           <span className="font-mono text-[12px] text-[#86868b]">{zoom}×</span>
+          <span className="mx-1 h-5 w-px bg-[#e4e4e7]" />
+          <span className="text-[12px] font-medium text-[#6e6e73]">Align text boxes</span>
+          <div className="flex flex-wrap gap-1.5">
+            {ALIGN_TOOLS.map((t) => (
+              <button
+                key={t.mode}
+                type="button"
+                title={t.hint}
+                onClick={() => update((p) => ({ ...p, lines: alignLines(p.lines, t.mode, p.font) }))}
+                className="rounded-full border border-[#d2d2d7] bg-white px-3 py-1 text-[12px] font-medium text-[#1d1d1f] transition hover:border-[#0071e3]/60 hover:text-[#0071e3]"
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
         {warnings.length > 0 && (
           <div className="no-print mb-4 space-y-1 rounded-xl bg-[#fff6e5] px-4 py-3 text-[12px] font-medium text-[#8a5b00]">
@@ -273,9 +371,11 @@ export default function LabelSettingsPage() {
           </div>
         )}
         <p className="no-print mb-3 text-[12px] leading-relaxed text-[#86868b]">
-          Layout editor: drag the QR or any text line straight on the label to move it, and pull the blue corner handle
-          to resize the QR. Positions snap to 0.5 mm; nothing can leave the stock. The printed label matches this canvas
-          exactly.
+          Layout editor: drag the QR or any text line straight on the label — magnetic guides snap edges and centres to
+          the other elements. Sizing is real: pull the QR's blue corner handle to grow the symbol, and hover a text box
+          to grab its blue side sizer — dragging it scales the type live (the sizer sits on the edge the text grows
+          from, so centred and right-aligned lines scale around their anchor). Positions snap to 0.5 mm, type to
+          0.5 pt, and nothing can leave the stock. The printed label matches this canvas exactly.
         </p>
         <div className="overflow-auto rounded-2xl bg-[#f5f5f7] p-6">
           <LabelLayoutEditor
@@ -283,6 +383,7 @@ export default function LabelSettingsPage() {
             item={SAMPLE_ITEM}
             origin={origin}
             zoom={zoom}
+            autoBase={autoBase}
             onQr={(patch) => update((p) => ({ ...p, qr: { ...p.qr, ...patch } }))}
             onLine={(key, patch) => setLine(key, patch)}
           />

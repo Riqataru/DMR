@@ -4,17 +4,21 @@ import { ApiError } from './errors.js';
 
 // ---------------------------------------------------------------------------
 // Lightweight staff auth for the MIS-only areas (asset completion, bulk CSV).
+// USER is the general employee login: files Wi-Fi / Share Folder requests and
+// follows their own status; everything MIS-owned needs ENGINEER or above.
 // Passwords: scrypt with per-user salt. Sessions: stateless HMAC-signed tokens
 // (no extra dependency); swap for AD-backed SSO once LDAP goes live.
 // ---------------------------------------------------------------------------
 
-export type Role = 'ENGINEER' | 'ADMIN' | 'PROCUREMENT';
+export type Role = 'USER' | 'ENGINEER' | 'ADMIN' | 'PROCUREMENT';
 
 export interface SessionPayload {
   sub: string;
   username: string;
   role: Role;
   name: string;
+  /** Account e-mail — lets "My requests" match submissions without a DB hit. */
+  email?: string | null;
   exp: number;
 }
 

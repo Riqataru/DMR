@@ -1,6 +1,6 @@
 import type { LabelItem } from '../../types';
 import { categoryMeta, makeModel } from '../../lib/ham';
-import { lineText, qrPayload, type LabelProfile } from '../../lib/labelProfiles';
+import { lineText, qrPayload, type LabelLine, type LabelProfile } from '../../lib/labelProfiles';
 import { QrSvg } from './Barcode';
 
 // ---------------------------------------------------------------------------
@@ -41,11 +41,25 @@ export const labelFontFamily = (font: 'sans' | 'mono') =>
     : 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 /**
+ * Rotation + alignment transform for a text box: the box rotates around its
+ * anchor (top-left of the unrotated rect), then shifts along its own baseline
+ * so centred / right-aligned text grows around the anchor instead of past it.
+ */
+export function lineTransform(l: LabelLine): string | undefined {
+  const rot = l.rotation ? `rotate(${l.rotation}deg) ` : '';
+  const shift = l.align === 'center' ? 'translateX(-50%)' : l.align === 'right' ? 'translateX(-100%)' : '';
+  const t = `${rot}${shift}`.trim();
+  return t || undefined;
+}
+
+/**
  * The label with every element absolutely placed at its saved millimetre
  * coordinates — the layout editor on /labels/settings positions these boxes
  * and what is placed here is exactly what prints.
  */
-export function LabelFace({ profile, item, origin }: { profile: LabelProfile; item: LabelItem; origin: string }) {
+export function LabelFace({ profile, item, origin, autoBase }: {
+  profile: LabelProfile; item: LabelItem; origin: string; autoBase?: string | null;
+}) {
   const lines = labelLines(profile, item);
 
   return (
@@ -56,7 +70,7 @@ export function LabelFace({ profile, item, origin }: { profile: LabelProfile; it
       {profile.qr.enabled && (
         <div style={{ position: 'absolute', left: `${profile.qr.xMm}mm`, top: `${profile.qr.yMm}mm`, lineHeight: 0 }}>
           <QrSvg
-            text={qrPayload(profile, item, origin)}
+            text={qrPayload(profile, item, origin, autoBase)}
             sizeMm={profile.qr.sizeMm}
             dpi={profile.dpi}
             ecc={profile.qr.ecc}
@@ -79,6 +93,8 @@ export function LabelFace({ profile, item, origin }: { profile: LabelProfile; it
             overflow: 'hidden',
             textOverflow: 'ellipsis',
             color: '#000',
+            transformOrigin: '0 0',
+            transform: lineTransform(l),
           }}
         >
           {text}
@@ -89,16 +105,17 @@ export function LabelFace({ profile, item, origin }: { profile: LabelProfile; it
 }
 
 /** Zoomable wrapper: reserves the scaled footprint so layout stays stable. */
-export function LabelPreview({ profile, item, origin, zoom = 1 }: {
+export function LabelPreview({ profile, item, origin, zoom = 1, autoBase }: {
   profile: LabelProfile;
   item: LabelItem;
   origin: string;
   zoom?: number;
+  autoBase?: string | null;
 }) {
   return (
     <div className="relative" style={{ width: `${profile.widthMm * zoom}mm`, height: `${profile.heightMm * zoom}mm` }}>
       <div className="absolute left-0 top-0" style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}>
-        <LabelFace profile={profile} item={item} origin={origin} />
+        <LabelFace profile={profile} item={item} origin={origin} autoBase={autoBase} />
       </div>
     </div>
   );

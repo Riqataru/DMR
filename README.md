@@ -1,17 +1,20 @@
-# DMR Digitalized
+# MIS INFRA FORM
 
-Digitization of **MIS-FORM-006 – DMR (Data Maintenance Request)** for PC / Notebook / Printer
-new-installation, repair and replacement workflows: a public user portal, a staff asset
-dashboard, DMR history & progress tracking, CSV bulk maintenance, runtime-configurable
-Active Directory sync, full **Hardware Asset Management (HAM)** and an Apple-style UI.
+The centralized IT/MIS portal for Sharp Electronics Indonesia: digital IT service forms
+(**DMR / MIS-FORM-006**, **Wi-Fi access**, **Share Folder access**), the admin-only
+**Accident Report** incident log, full **Hardware Asset Management (HAM)** with a
+procurement goods-receipt ledger, **CSV bulk sync** as Active Directory preparation, and an
+**osTicket 1.17.x integration** that opens a job ticket for every submission — wrapped in an
+Apple-style UI with role-scoped navigation.
 
-## Default staff accounts (development seed)
+## Default accounts (development seed)
 
 | Username   | Password      | Role     | Capabilities |
 |------------|---------------|----------|--------------|
-| `admin`    | `admin123`    | ADMIN    | Everything: users, settings, bulk CSV, delete |
-| `engineer` | `engineer123` | ENGINEER | Dashboard, MIS completion, history progress |
+| `admin`    | `admin123`    | ADMIN    | Everything: users, settings, bulk CSV/sync, accident reports, delete |
+| `engineer` | `engineer123` | ENGINEER | Dashboard, MIS completion, service queue, history progress |
 | `procurement` | `procure123` | PROCUREMENT | Goods-receipt register (Procurement page) |
+| `user`     | `user123`     | USER     | File Wi-Fi / Share Folder / DMR requests, follow own status |
 
 Change these immediately in **Settings › User Management** for any real deployment.
 
@@ -19,11 +22,12 @@ Change these immediately in **Settings › User Management** for any real deploy
 
 | Layer    | Choice                                              |
 |----------|-----------------------------------------------------|
-| Frontend | React 18 (Vite) + Tailwind CSS 4 + react-hook-form  |
+| Frontend | React 18 (Vite) + Tailwind CSS 4 + react-hook-form + framer-motion |
 | Backend  | Node.js + Express (TypeScript)                      |
 | Database | PostgreSQL 16 via Prisma ORM                        |
-| CSV      | `csv-parser` (server import), `papaparse` (client preview & server-safe parsing) |
+| CSV      | `csv-parser` (server import/sync), `papaparse` (client preview & server-safe parsing) |
 | AD/LDAP  | `ldapjs` ready (stub service, attribute map defined) |
+| Helpdesk | osTicket 1.17.x REST API (`X-API-Key`, `/api/tickets.json`) |
 
 ## Repository layout
 
@@ -32,9 +36,11 @@ server/               Express API + Prisma schema
   prisma/schema.prisma   Branch / User / Asset / DmrRequest models (MIS-FORM-006 fields)
   prisma/seed.ts         Branch reference data (form "Support" sheet) + demo asset
   src/lib/               csv column mapping, zod validators, error handling
-  src/services/          asset, dmr, csvImport (bulk upsert), csvExport, ad (stub), ham, assetEvents
-  src/routes/            /api/assets, /api/dmr, /api/csv, /api/branches, /api/ad, /api/ham
-web/                  Vite React app (dashboard, DMR form, CSV bulk upload, HAM overview/profile/labels)
+  src/services/          asset, dmr, csvImport (bulk upsert), sync (AD-prep upsert), csvExport,
+                         ad (stub), ham, assetEvents, mail, osticket (helpdesk API client)
+  src/routes/            /api/assets, /api/dmr, /api/csv, /api/sync, /api/forms, /api/branches, /api/ad, /api/ham
+web/                  Vite React app (portal with DMR/Wi-Fi/Share Folder steps, service queue,
+                      accident register, my-requests, dashboard, CSV bulk upload + sync, HAM, labels)
 docker-compose.yml    Local PostgreSQL
 ```
 
@@ -58,6 +64,40 @@ npm install
 npm run dev                          # http://localhost:5173 (proxies /api to :4000)
 ```
 
+## Network access & deployment
+
+Both tiers bind **every interface** (`0.0.0.0`), so the app is reachable on whatever network
+the machine is currently on — not just localhost:
+
+- Dev web (Vite): `http://<this-machine-ip>:5173` — e.g. `http://192.168.186.254:5173` on the
+  office LAN. Vite proxies `/api` to Express, so LAN clients need only this one port.
+- Dev API (Express): `http://<this-machine-ip>:4000`; the startup log prints every network
+  URL. `HOST` env narrows the bind (e.g. `HOST=127.0.0.1` for this machine only).
+- QR label payloads encode `window.location.origin`, so a label printed while browsing the
+  LAN URL points at the LAN URL, and one printed on the production host points there.
+
+Windows Firewall blocks inbound connections until a rule exists (needs an Administrator
+terminal, once per port):
+
+```powershell
+netsh advfirewall firewall add rule name="DMR Digitalized web (5173)" dir=in action=allow protocol=TCP localport=5173
+```
+
+**Production (single port).** Build the web once, then let Express serve it next to the API:
+
+```bash
+cd web  && npm run build             # web/dist
+cd ../server
+npm run build                        # server/dist
+NODE_ENV=production npm start        # UI + API on http://<server>:4000
+```
+
+`NODE_ENV=production` (or `SERVE_WEB=true`) serves `web/dist` with SPA fallback; `WEB_DIST`
+overrides the directory. Put nginx/IIS in front for TLS and use `PORT`/`HOST` to match.
+Before go-live also: change `AUTH_SECRET`, run `npx prisma migrate deploy`, set `SMTP_*` and
+`HELPDESK_MAIL` (job-ticket inbox, default `helpdesk@sharp.co.id`), and set `CORS_ORIGIN`
+only if the UI will live on a different host than the API (same-origin needs nothing).
+
 ## API overview
 
 | Method | Path                  | Purpose                                            |
@@ -73,9 +113,23 @@ npm run dev                          # http://localhost:5173 (proxies /api to :4
 | GET    | `/api/csv/export`     | Staff CSV export (auth header; UI downloads via blob)    |
 | GET    | `/api/csv/template`   | Import template with example row                   |
 | POST   | `/api/csv/import`     | Bulk upsert; multipart `file` + `mode=upsert\|update\|create` |
+| POST   | `/api/sync/csv`       | AD-prep sync (ADMIN): one CSV upserts users **and** assets |
+| POST   | `/api/forms/wifi`     | MIS-FORM-010 Wi-Fi request (open); opens an osTicket job ticket |
+| POST   | `/api/forms/share-folder` | MIS-FORM-027 share-folder permission (single or bulk list); osTicket ticket |
+| POST   | `/api/forms/net`      | MIS-FORM-012 network connection for non-SEID users; osTicket ticket |
+| POST   | `/api/forms/vpn`      | MIS-FORM-024 FortiClient create/activate ID; osTicket ticket |
+| POST   | `/api/forms/accident` | MIS-FORM-28 incident report (ADMIN); osTicket ticket |
+| GET    | `/api/forms/wifi` · `/share-folder` · `/net` · `/vpn` | MIS queues (ENGINEER/ADMIN) |
+| GET    | `/api/forms/accident` | Incident register (ADMIN) |
+| PATCH  | `/api/forms/{wifi,share-folder,net,vpn}/:id/status` | Pending → In Progress → Done / Rejected + MIS receipt block (assigned IP, issued password, approved permission, MAC register/delete) |
+| PATCH  | `/api/forms/accident/:id` | Incident state Open → In Progress → Resolved → Closed, checklist ticks, narrative edits (ADMIN) |
+| GET    | `/api/forms/mine`     | Signed-in user's own DMR + all four access-form requests |
+| PUT    | `/api/settings/osticket` | Save osTicket base URL + API key (ADMIN) |
+| POST   | `/api/settings/osticket/test` | Push one probe ticket with the saved credentials (ADMIN) |
 | GET    | `/api/branches`       | Branch dropdown (Support-sheet reference data)     |
-| GET    | `/api/ad/status`      | AD configuration probe                             |
-| POST   | `/api/ad/sync`        | 501 until LDAP credentials are provisioned         |
+| GET    | `/api/ad/status`      | AD configuration probe (includes the 5-minute auto-sync cadence) |
+| GET    | `/api/ad/users`       | Directory users matched by Global ID (GAY) + the assets bound to each (ADMIN) |
+| POST   | `/api/settings/ad/sync` | Pull AD users now (manual "Sync AD now")          |
 
 `GET /api/assets` also accepts `category` (device type) and `warranty=expiring|expired`.
 
@@ -156,9 +210,32 @@ or stock. Each profile stores media size and gap, head dpi, font family, QR geom
 (symbol size, ECC level, quiet zone, encoded payload: profile URL / computer name / template,
 position) plus which text lines print, at what point size and **where each box sits**:
 the settings page is a free-position layout editor — drag the QR or any text line straight on
-the true-scale label, pull the QR's corner handle to resize it, or type exact X/Y millimetres.
-Positions snap to 0.5 mm and are clamped to the stock; the fit audit warns when a box would
-clip or a text line sits on the QR. QR is the only symbology on the label.
+the true-scale label, or type exact X/Y millimetres. Sizing is real and draggable: the QR has
+a blue corner handle that grows the symbol (8–60 mm), and every text box carries a blue side
+sizer on the edge the text grows from — pulling it scales the type live (4–24 pt, 0.5 pt
+snap), rotation-aware, so centred and right-aligned lines scale around their anchor and a
+90°-rotated line is pulled vertically. Text boxes also rotate around their anchor (any
+angle, 90° quick button) and align left / centre / right on it; an align toolbar lines up
+edges, centres or spreads the boxes evenly, and while dragging, magnetic guides snap edges
+and centres to the other elements. Positions snap to 0.5 mm and are clamped to the stock; the
+fit audit warns when a (rotated) box would clip or a text line sits on the QR. Saved sizes
+are user-owned: loading a profile never resets a type size or symbol size back to defaults. QR is the only symbology on the label.
+
+**Dynamic host in QR links.** Link payloads (`data: url` or `{url}` templates) resolve their
+base address per profile, in one of three modes (Settings › QR › “Base URL in QR links”):
+
+- **Auto** (default): the server's *current* network address, read live from
+  `GET /api/net/host` on every page load and combined with the port you browse on
+  (5173 in dev, 4000 single-port prod, 80/443 behind a proxy). Multi-NIC hosts pick the
+  address in the caller's subnet. Moving the server to another network needs **no config
+  change** — labels printed afterwards carry the new address.
+- **This browser**: falls back to `window.location.origin` (fine when you always browse
+  via the LAN URL; wrong from `localhost`).
+- **Fixed**: a literal hostname, for deployments behind a reverse proxy / DNS name.
+
+The settings page shows the URL the QR resolves to *right now*; the print sheet and the
+settings page warn whenever the resolved address is localhost. The “Scan to open” QR on
+each asset profile uses the same resolution and prints the address under the symbol.
 
 Printing happens from the browser and stays sharp because:
 
@@ -173,28 +250,51 @@ Driver side (once per print server): stock 60 × 35 mm gap-sensed at 203 dpi, an
 browser print dialog use scale 100 %, margins None, headers/footers off. Darkness and speed
 stay on the PD43 panel/driver (≈12–18 darkness, 4–6 ips for transfer ribbon on paper).
 
-| Screen | Route | Access |
-|--------|-------|--------|
-| Hardware overview dashboard | `/ham` | staff |
-| Procurement register (goods receipts: PO, invoice, supplier, cost, warranty) | `/procurement` | staff read · PROCUREMENT/ADMIN write |
-| Asset profile (Overview · Custody · Maintenance · Finance · Timeline · Components) | `/assets/:id` | staff |
-| QR label sheet (A4 sticker or 62 mm label printer; QR opens the profile) | `/labels?ids=…` | staff |
-| Label & QR profiles (stock size, dpi, QR geometry, drag layout, text sizes) | `/labels/settings` | `ADMIN` |
+## Navigation & reporting (apple.com-style)
+
+The shell is a single slim frosted bar whose entries open **dropdown sheets** like apple.com:
+*Requests* (portal, my requests), *Service* (queue, DMR history, reports), *Assets* (register,
+hardware, procurement, labels), *Incidents* and *Admin* — each group and leaf is role-gated,
+so an engineer sees one *Service* menu, procurement one link, and **admin every group,
+including the queue and reports**. Handling of finished work is split in two:
+
+- **Queues hold open work only** (`/services`): Pending + In Progress requests with the MIS
+  approval block; the moment a task is marked Done (or Rejected) it leaves the queue.
+- **Reports collect closed work** (`/reports`, engineer + admin): KPIs (open now, closed all
+  time, closed this month, osTicket jobs pushed), one register of every completed / rejected
+  request and resolved / closed incident across DMR, 010, 012, 024, 027 and 028 — finish
+  date from the status timeline, closing engineer, osTicket number — with type & time-window
+  filters, a CSV export of the current view, and a **Reopen** action that puts a task back
+  into its queue. Clicking a row expands its **full history**: every create / status change
+  with actor and exact timestamp.
+- **Audit log** (second tab on `/reports`, also engineer + admin): the chronological feed of
+  *every* event in the system — request created, status transitions, approvals, and for
+  incidents each state change, checklist tick and field edit (`GET /api/forms/audit`,
+  filterable by form + from/to dates, CSV exportable). Sources are append-only: status
+  timelines and the incident `history` column are never rewritten, reopening only appends,
+  so the feed answers "who changed what, when" for an audit. The Accident register shows the
+  same trail per incident under **Audit trail**.
 
 ## Security model & roles
 
-The paper form's two halves are separated in the app:
+Every area is gated by role, in the nav **and** on the API:
 
 | Area | Route | Access |
 |------|-------|--------|
-| DMR portal — “Filled By User” band (requester, user & branch, PC/NoteBook, computer name, IP, printers, problem, **special request for applications**) | `/portal` | public, no login; hidden from the nav once staff sign in |
-| Asset dashboard, MIS completion tabs (hardware, network, OS, security, software) | `/`, `/assets/:id/edit` | staff login (`ENGINEER` or `ADMIN`) |
-| DMR history & progress (status stepper + timeline, advance/reopen) | `/history` | staff login |
-| Procurement register (goods receipts) | `/procurement` | staff read; write: `PROCUREMENT` / `ADMIN` |
-| CSV bulk import / export (AD maintenance) | `/import` | `ADMIN` only |
-| User management (add / edit role / remove logins) | `/users` | `ADMIN` only |
-| Settings (AD sync + SMTP, stored in DB at runtime) | `/settings` | `ADMIN` only |
+| Request portal — DMR “Filled By User” (4 steps), Wi-Fi (010), Share Folder (027, single or bulk list), Network non-SEID (012), FortiClient (024) | `/portal` | public, no login; `USER` accounts file under their own name |
+| My requests — own submissions, live status, issued IP/password, granted permission | `/my-requests` | any signed-in account (`USER` included) |
+| Service queue — the four access-form worklists, Pending → In Progress → Done + MIS approval block | `/services` | `ENGINEER` / `ADMIN` |
+| DMR history & progress (status stepper + timeline, advance/reopen) | `/history` | `ENGINEER` / `ADMIN` |
+| Procurement register (goods receipts: PO, invoice, supplier, cost, warranty) | `/procurement` | `PROCUREMENT` / `ADMIN` only |
+| Accident Report — MIS-FORM-28 incident register (P1–P4, checklist, chronology, signatures, Open→Closed) | `/accident` | `ADMIN` only |
+| Asset dashboard & 360° profile, MIS completion tabs, HAM overview, QR labels | `/`, `/assets/:id`, `/ham`, `/labels…` | `ADMIN` only |
+| CSV bulk import / export + AD-prep sync | `/import` | `ADMIN` only |
+| User management, Settings (AD, SMTP, osTicket) | `/users`, `/settings` | `ADMIN` only |
 | Login | `/login` | seeded dev accounts (see table above) |
+
+Role landings: admin → dashboard, engineer → service queue, procurement → its ledger,
+user/guest → request portal. An `ENGINEER` token receives 403 on every asset/HAM/
+procurement/label endpoint, `PROCUREMENT` 403 outside its ledger — verified per release.
 
 On submission the portal sends **two e-mails**: a job ticket to the MIS Helpdesk
 inbox (`mail.helpdesk` setting, default `helpdesk@sharp.co.id`, Reply-To the requester so the
@@ -205,9 +305,35 @@ Configure `SMTP_*` in `server/.env` for a real mail server; without it, mails
 are captured in the dev outbox `GET /api/dev/outbox` (disabled in production).
 
 Sessions are stateless HMAC-signed bearer tokens (`AUTH_SECRET`); delete is
-ADMIN-only, import is ADMIN-only, asset completion is ENGINEER+ADMIN. The
-paper form's “Password GAY” field is intentionally **not** collected by the
-web app — credentials belong in AD/SSO, not a plaintext column.
+ADMIN-only, import/sync is ADMIN-only, asset completion is ENGINEER+ADMIN,
+accident reports are ADMIN-only. The paper form's “Password GAY” field is
+intentionally **not** collected by the web app — credentials belong in AD/SSO,
+not a plaintext column.
+
+### osTicket integration (1.17.x)
+
+Every form submission (DMR, Wi-Fi 010, Share Folder 027, Network 012, FortiClient 024,
+Accident 28) POSTs a ticket to the company osTicket instance right after the record is saved.
+The URL and API key are edited at runtime in **Settings › osTicket helpdesk** (stored in the
+`SystemSetting` table, masked like a password, with a “Send test ticket” probe); `.env`
+values remain the fallback until overridden:
+
+- endpoint `{OSTICKET_URL}/api/tickets.json` with the `X-API-Key: {OSTICKET_API_KEY}` header
+  (key issued in osTicket *Admin → Manage → API keys*; enable “API ticket creation”);
+- payload: `name` = requester, `email` = requester e-mail, `subject` = auto-generated per
+  form type (e.g. `DMR Request - SEID-81MIS86254`, `Accident Report - Core switch SW-KWG-01`),
+  `message` = an HTML table of every submitted field;
+- the returned ticket number is stored on the record (`osTicketId`) and shown on the success
+  screen, the service queue, My requests and the accident register;
+- **graceful by design**: without `OSTICKET_URL` / `OSTICKET_API_KEY` (or if the helpdesk is
+  unreachable) the submission still succeeds and the MIS helpdesk e-mail path carries the
+  ticket instead — the UI reports `push failed` rather than losing the request.
+
+```bash
+# server/.env
+OSTICKET_URL=https://helpdesk.seid.sharp-world.com
+OSTICKET_API_KEY=<key from osTicket admin>
+```
 
 ### Computer Name convention
 
@@ -215,17 +341,19 @@ web app — credentials belong in AD/SSO, not a plaintext column.
 from branch + dept code + IP:
 
 - `lc` = 2-digit location code from the branch reference (Karawang 81, MoI 82, Swadaya 83, Bandung 13, …)
-- `DEPT` = department code in caps (MIS, FIN, SAL, SVC, WHS, …)
+- `DEPT` = official section code from the MIS master list (MIS, ACC, SVC, HPA, …)
 - `suffix` = last two digits of the 3rd IP octet (VLAN) + 4th octet zero-padded to 3 digits:
   `192.168.186.254 → 86 + 254 = 86254` → e.g. `SEID-81MIS86254`
 
 The branch reference (44 sites: lc, code, site type such as WAREHOUSE / SLS & SVC / SALES /
 SERVICE / SDSS, plus gateway-subnet-DNS where known) is seeded from `server/prisma/seed.ts`.
 
-The department-code vocabulary (100 departments → ranked 3/4-letter codes, e.g.
-ACCOUNTING→FAC, TV→TPR/TMC/TDE) is parsed from the real asset list into
-`server/src/lib/deptCodes.ts` and served at `GET /api/reference/dept-codes`; the
-generator's department picker pre-fills each department's most-used code.
+The department-code vocabulary is the official MIS master list (76 departments /
+93 section codes, e.g. Management Information Systems→MIS, Accounting→ACC/FAC)
+kept in `server/src/lib/deptCodes.ts` and served at `GET /api/reference/dept-codes`.
+The generator's department picker shows the official names (multi-code departments
+list every code) and pre-fills the department's default code; the code field's
+datalist offers the other official codes for that department.
 
 ## Active Directory roadmap
 
@@ -235,9 +363,20 @@ generator's department picker pre-fills each department's most-used code.
 2. Use **Test connection** for a live ldapjs bind, then **Sync users now** to pull
    `sAMAccountName → Global ID`, `cn → User name`, `mail → Email`,
    `department → Department`, `physicalDeliveryOfficeName → Branch` into `User` rows
-   (branches auto-provision; `adLastSyncedAt` stamped).
-3. The CSV import path stays available for directories that cannot be reached from
-   the server; it upserts the same identity fields.
+   (branches auto-provision; `adLastSyncedAt` stamped). Once configured, the server
+   re-runs `syncFromAd()` **every 5 minutes** in the background (first pass 15 s after boot),
+   so the directory list stays current without anyone pressing a button.
+3. **Admin › AD users** (`/ad-users`) lists every directory user with their Global ID (GAY),
+   AD name, department, site, last sync and the SEID asset(s) already bound to them —
+   with All / Bound / Not bound filters and links into the asset detail. The page refreshes
+   its view on the same 5-minute cadence (server: `GET /api/ad/users`). In the asset detail,
+   the AD-sourced naming (computer object, user name, Global ID, DN) is shown greyed out and
+   read-only — it mirrors the directory, not the form.
+4. The CSV paths stay available for directories that cannot be reached from the server:
+   **Bulk CSV / AD sync** (`/import`, `POST /api/sync/csv`) upserts users (Global ID / e-mail)
+   and assets (Computer Name / Serial) in one pass with a created/updated/failed report —
+   exactly the shape an AD export will produce; the older `/api/csv/import` remains for
+   asset-only maintenance with mode control.
 
 ## Security notes
 

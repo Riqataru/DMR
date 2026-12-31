@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { dmrInputSchema } from '../lib/validators.js';
 import { asyncHandler } from '../lib/errors.js';
-import { requireAuth, type AuthedRequest } from '../lib/auth.js';
+import { requireAuth, requireRole, type AuthedRequest } from '../lib/auth.js';
 import { createDmr, getDmr, listDmr, updateDmrStatus } from '../services/dmr.service.js';
 
 export const dmrRouter = Router();
@@ -17,10 +17,11 @@ dmrRouter.post(
   }),
 );
 
-// GET /api/dmr - staff-only paginated request register
+// GET /api/dmr - MIS worklist (engineer + admin): the DMR history & progress page
 dmrRouter.get(
   '/',
   requireAuth,
+  requireRole('ENGINEER', 'ADMIN'),
   asyncHandler(async (req, res) => {
     const page = Math.max(1, Number(req.query.page) || 1);
     const pageSize = Math.min(200, Math.max(1, Number(req.query.pageSize) || 20));
@@ -32,6 +33,7 @@ dmrRouter.get(
 dmrRouter.get(
   '/:id',
   requireAuth,
+  requireRole('ENGINEER', 'ADMIN'),
   asyncHandler(async (req, res) => {
     res.json(await getDmr(req.params.id));
   }),
@@ -42,6 +44,7 @@ dmrRouter.get(
 dmrRouter.patch(
   '/:id/status',
   requireAuth,
+  requireRole('ENGINEER', 'ADMIN'),
   asyncHandler(async (req, res) => {
     const { status, result, misEngineer } = z
       .object({

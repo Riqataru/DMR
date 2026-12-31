@@ -3,22 +3,15 @@ import { ApiError } from '../lib/errors.js';
 import type { DmrInput } from '../lib/validators.js';
 import { createAsset, updateAsset, upsertUser } from './asset.service.js';
 import { sendDmrConfirmation, sendHelpdeskTicket } from './mail.service.js';
+import { createOsTicket, ticketMessage } from './osticket.service.js';
 import { getSettings } from './settings.service.js';
 import { logEvent } from './assetEvents.service.js';
+import { allocateNumber, withNumberRetry } from '../lib/requestNumbers.js';
 
 export interface StatusEvent {
   status: string;
   at: string;
   by: string;
-}
-
-/** DMR-<year>-<seq>, computed from the current count for readable numbering. */
-async function nextRequestNumber() {
-  const year = new Date().getFullYear();
-  const count = await prisma.dmrRequest.count({
-    where: { requestNumber: { startsWith: `DMR-${year}-` } },
-  });
-  return `DMR-${year}-${String(count + 1).padStart(4, '0')}`;
 }
 
 /**
@@ -51,34 +44,43 @@ export async function createDmr(input: DmrInput) {
     userId = u?.id ?? null;
   }
 
-  const requestNumber = await nextRequestNumber();
   const initialStatus = input.status ?? 'PENDING';
   const history: StatusEvent[] = [
     { status: initialStatus, at: new Date().toISOString(), by: input.filledByName ?? 'portal' },
   ];
-  const dmr = await prisma.dmrRequest.create({
-    data: {
-      requestNumber,
-      requestDate: input.requestDate ?? new Date(),
-      requestType: input.requestType,
-      problem: input.problem ?? null,
-      specialRequest: input.specialRequest ?? null,
-      requesterEmail: input.requesterEmail ?? null,
-      filledByName: input.filledByName ?? null,
-      misEngineer: input.misEngineer ?? null,
-      misEngineerId: input.misEngineerId ?? null,
-      status: initialStatus,
-      statusHistory: history as never,
-      signatureUser: input.signatureUser ?? null,
-      signatureHeadDept: input.signatureHeadDept ?? null,
-      signatureEngineer: input.signatureEngineer ?? null,
-      signatureMisHead: input.signatureMisHead ?? null,
-      result: input.result ?? null,
-      assetId,
-      userId,
-    },
-    include: { asset: { include: { branch: true } }, user: true },
-  });
+  const { result: dmr } = await withNumberRetry(
+    () =>
+      allocateNumber(
+        'DMR',
+        (startsWith) =>
+          prisma.dmrRequest.findMany({ where: { requestNumber: { startsWith } }, select: { requestNumber: true } }),
+        'requestNumber',
+      ),
+    (requestNumber) =>
+      prisma.dmrRequest.create({
+        data: {
+          requestNumber,
+          requestDate: input.requestDate ?? new Date(),
+          requestType: input.requestType,
+          problem: input.problem ?? null,
+          specialRequest: input.specialRequest ?? null,
+          requesterEmail: input.requesterEmail ?? null,
+          filledByName: input.filledByName ?? null,
+          misEngineer: input.misEngineer ?? null,
+          misEngineerId: input.misEngineerId ?? null,
+          status: initialStatus,
+          statusHistory: history as never,
+          signatureUser: input.signatureUser ?? null,
+          signatureHeadDept: input.signatureHeadDept ?? null,
+          signatureEngineer: input.signatureEngineer ?? null,
+          signatureMisHead: input.signatureMisHead ?? null,
+          result: input.result ?? null,
+          assetId,
+          userId,
+        },
+        include: { asset: { include: { branch: true } }, user: true },
+      }),
+  );
 
   if (assetId) {
     await logEvent(assetId, 'DMR', `${dmr.requestNumber} submitted (${dmr.requestType})`, input.filledByName ?? 'portal', {
@@ -133,7 +135,36 @@ export async function createDmr(input: DmrInput) {
     specialRequest: dmr.specialRequest ?? '',
   });
 
-  return { ...dmr, notification: { emailed, to, ticketed, helpdesk } };
+  // osTicket job ticket (when OSTICKET_URL + OSTICKET_API_KEY are configured):
+  // the same submission lands in the company helpdesk queue and the returned
+  // ticket number is stored on the record for reference.
+  const osticket = await createOsTicket({
+    name: dmr.filledByName ?? dmr.user?.userName ?? 'MIS INFRA FORM',
+    email: to ?? 'mis-noreply@seid.sharp-world.com',
+    subject: `DMR Request - ${dmr.asset?.computerName ?? dmr.requestNumber}`,
+    message: ticketMessage(`DMR ${dmr.requestNumber}`, [
+      ['Request', dmr.requestNumber],
+      ['Type', dmr.requestType],
+      ['Status', dmr.status],
+      ['Filled by', dmr.filledByName ?? dmr.user?.userName],
+      ['User', dmr.user?.userName],
+      ['Global ID', dmr.user?.globalId],
+      ['Department', dmr.user?.department],
+      ['Branch', dmr.asset?.branch?.name],
+      ['Computer name', dmr.asset?.computerName],
+      ['Device type', dmr.asset?.deviceType],
+      ['Serial number', dmr.asset?.serialNumber],
+      ['IP address', dmr.asset?.ipAddress],
+      ['Printers', printerList],
+      ['Problem', dmr.problem],
+      ['Special request', dmr.specialRequest],
+    ]),
+  });
+  if (osticket.created && osticket.ticketId) {
+    await prisma.dmrRequest.update({ where: { id: dmr.id }, data: { osTicketId: osticket.ticketId } });
+  }
+
+  return { ...dmr, notification: { emailed, to, ticketed, helpdesk, osticket } };
 }
 
 export async function listDmr(page: number, pageSize: number) {

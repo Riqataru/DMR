@@ -29,6 +29,45 @@ enum DmrStatus {
   REJECTED
 }
 
+/// Shared workflow for the digital IT forms (DMR, Wi-Fi, Share Folder):
+/// Pending -> In Progress -> Done (Rejected ends it early).
+enum ServiceStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  REJECTED
+}
+
+/// Permission levels of MIS-FORM-027 (Read Only / Write Only / Full Access).
+enum ShareAccessType {
+  READ_ONLY
+  WRITE_ONLY
+  FULL_ACCESS
+}
+
+/// MIS-FORM-28 incident classification.
+enum IncidentType {
+  HARDWARE
+  APPLICATION
+  MIXED
+}
+
+/// MIS-FORM-28 incident lifecycle.
+enum IncidentState {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+/// Infrastructure incident grading for the Accident Report (admin-only).
+enum IncidentSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
 /// Hardware lifecycle (HAM): IN_STOCK -> ACTIVE (deployed) -> IN_REPAIR ->
 /// REPLACED / RETIRED -> DISPOSED. LOST covers missing/stolen units.
 enum AssetStatus {
@@ -95,10 +134,12 @@ enum MaintenanceType {
   CLEANING
 }
 
-/// Staff logins. The "Filled By User" DMR portal is public; everything an
-/// MIS engineer or admin can touch (asset completion, bulk import) is locked
-/// behind these accounts.
+/// Staff logins. The "Filled By User" DMR portal is public; USER accounts let
+/// employees sign in to file Wi-Fi / Share Folder requests and follow their own
+/// request status. Everything MIS owns (assets, bulk import, accident reports)
+/// stays behind ENGINEER / ADMIN / PROCUREMENT.
 enum Role {
+  USER
   ENGINEER
   ADMIN
   PROCUREMENT
@@ -356,6 +397,8 @@ model DmrRequest {
   misEngineer       String?
   misEngineerId     String? // "No ID" of the engineer
   status            DmrStatus   @default(PENDING)
+  /// Ticket number returned by the osTicket API when the submission pushed one.
+  osTicketId        String?
   signatureUser     String?
   signatureHeadDept String?
   signatureEngineer String?
@@ -370,6 +413,204 @@ model DmrRequest {
   maintenance       MaintenanceLog[]
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
+}
+
+/// Wi-Fi access request: device name + MAC + justification, same
+/// Pending -> In Progress -> Done workflow as the DMR.
+/// MIS-FORM-010 — Network Wireless Application for SEID users.
+model WifiRequest {
+  id             String        @id @default(cuid())
+  requestNumber  String        @unique // e.g. WIFI-2026-0001
+  requestDate    DateTime      @default(now())
+  deviceName     String // "Computer model" + name of the wireless device
+  computerModel  String?
+  computerId     String? // computer / asset name of the unit getting wireless
+  macAddress     String?
+  location       String? // where the device will be used
+  usePeriodFrom  DateTime?
+  usePeriodTo    DateTime?
+  purpose        String?
+  employeeNo     String?
+  justification  String?
+  requesterName  String?
+  requesterEmail String?
+  globalId       String? // "Global ID (GAY)" of the requester, for own-status lookup
+  department     String?
+  branchName     String?
+  status         ServiceStatus @default(PENDING)
+  statusHistory  Json?
+  misEngineer    String?
+  // MIS block (form bottom): receipt, approval, issued network credentials
+  receivedDate   DateTime?
+  receivedBy     String?
+  approved       Boolean?
+  rejectReason   String?
+  assignedIp     String? // "Assigned 192.168…" written by MIS on approval
+  issuedPassword String? // wireless password handed over in person
+  registeredAt   DateTime?
+  osTicketId     String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([requesterEmail])
+  @@index([status])
+}
+
+/// MIS-FORM-027 — Sharing Folder Permission Changes. Supports a single
+/// applicant or a bulk modification with a per-person access list (FA/RO/WO).
+model ShareFolderRequest {
+  id             String          @id @default(cuid())
+  requestNumber  String          @unique // e.g. SF-2026-0001
+  requestDate    DateTime        @default(now())
+  directoryPath  String // "Sharing Folder Address Detail" e.g. \\192.168.180.205\mis$
+  folderName     String?
+  accessType     ShareAccessType
+  bulk           Boolean         @default(false) // "Bulk Modification (more than 1 person)"
+  /// Bulk access list rows: [{ division, name, globalId, permission: FA|RO|WO }]
+  accessList     Json?
+  targetName     String? // individual access: person receiving the permission
+  targetDept     String?
+  targetGlobalId String?
+  justification  String? // "Purpose"
+  requesterName  String?
+  requesterEmail String?
+  globalId       String?
+  department     String?
+  branchName     String?
+  status         ServiceStatus   @default(PENDING)
+  statusHistory  Json?
+  misEngineer    String?
+  // MIS block: receipt + the permission actually granted on approval
+  receivedDate   DateTime?
+  receivedBy     String?
+  approved       Boolean?
+  rejectReason   String?
+  approvedAccess ShareAccessType?
+  osTicketId     String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([requesterEmail])
+  @@index([status])
+}
+
+/// MIS-FORM-012 — Network Connection Application for non-SEID users (guests,
+/// vendors): venue, needs (printer / e-mail / internet), cabling quantities and
+/// up to five guest rows with MAC addresses for the internet allow-list.
+model NetworkConnectionRequest {
+  id             String        @id @default(cuid())
+  requestNumber  String        @unique // e.g. NET-2026-0001
+  requestDate    DateTime      @default(now())
+  venue          String
+  purpose        String?
+  usePeriodFrom  DateTime?
+  usePeriodTo    DateTime?
+  employeeNo     String?
+  needPrinter    Boolean       @default(false)
+  needEmail      Boolean       @default(false)
+  needInternet   Boolean       @default(false)
+  qtyUtpCable    Int?
+  qtyHub         Int?
+  /// Guest rows: [{ name, employeeNo, macAddress, antivirus: boolean }]
+  guests         Json?
+  companyName    String?
+  requesterName  String?
+  requesterEmail String?
+  department     String?
+  branchName     String?
+  status         ServiceStatus @default(PENDING)
+  statusHistory  Json?
+  misEngineer    String?
+  receivedDate   DateTime?
+  receivedBy     String?
+  approved       Boolean?
+  rejectReason   String?
+  /// MIS actions: register / delete MAC + IP for internet
+  macAction      String? // 'REGISTER' | 'DELETE'
+  osTicketId     String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([requesterEmail])
+  @@index([status])
+}
+
+/// MIS-FORM-024 — FortiClient VPN usage: create a new VPN ID or activate an
+/// existing one for a Global ID, with the business purpose.
+model ForticlientRequest {
+  id             String        @id @default(cuid())
+  requestNumber  String        @unique // e.g. VPN-2026-0001
+  requestDate    DateTime      @default(now())
+  mode           String // 'CREATE_NEW' | 'ACTIVATE'
+  targetGlobalId String? // GAY number the VPN ID belongs to
+  purpose        String?
+  usePeriodFrom  DateTime?
+  usePeriodTo    DateTime?
+  employeeNo     String?
+  requesterName  String?
+  requesterEmail String?
+  globalId       String?
+  department     String?
+  branchName     String?
+  status         ServiceStatus @default(PENDING)
+  statusHistory  Json?
+  misEngineer    String?
+  receivedDate   DateTime?
+  receivedBy     String?
+  approved       Boolean?
+  rejectReason   String?
+  activatedAt    DateTime?
+  osTicketId     String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([requesterEmail])
+  @@index([status])
+}
+
+/// Accident Report (admin-only) = MIS-FORM-28 Incident Report: infrastructure
+/// incident log with classification, resolution narrative, lifecycle state,
+/// the eight-point incident-management checklist, an evidence chronology and
+/// the approved / checked / prepared signature block. Downtime is derived from
+/// the incident window when both stamps are present.
+model AccidentReport {
+  id              String           @id @default(cuid())
+  reportNumber    String           @unique // e.g. ACC-2026-0001
+  incidentId      String? // MIS-FORM-28 id, e.g. 26F290526 ({YY}F{DDMMYY})
+  incidentStart   DateTime // Date & time reported / incident start
+  incidentEnd     DateTime?
+  affectedSystem  String // System / application affected
+  description     String? // Incident description
+  incidentType    IncidentType     @default(HARDWARE)
+  severity        IncidentSeverity // P1 Critical … P4 Low
+  initialActions  String?
+  assignedOwner   String?
+  resolutionSteps String?
+  timeToResolution String? // free text, e.g. "6 Hours"
+  incidentState   IncidentState    @default(OPEN)
+  lessonsLearned  String? // Lessons learned / preventive action
+  rootCause       String?
+  actionTaken     String?
+  downtimeMinutes Int?
+  /// Checklist ticks: { identifyType, severity, escalation, containment,
+  /// resolution, communication, documentation, review }
+  checklist       Json?
+  /// Evidence chronology rows: [{ time, note }] (Appendix B)
+  chronology      Json?
+  approvedBy      String?
+  checkedBy       String?
+  preparedBy      String?
+  reportedBy      String?
+  /// Immutable audit trail: [{ at, by, action, detail? }] appended on create
+  /// and on every state change, checklist tick and field edit (MIS-FORM-28
+  /// accountability: who changed what, when).
+  history         Json?
+  osTicketId      String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([incidentStart])
+  @@index([severity])
 }
 
 /// Runtime-configurable system settings (AD sync, SMTP). Values override the

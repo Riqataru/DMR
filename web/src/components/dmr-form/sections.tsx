@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
+import { useWatch } from 'react-hook-form';
 import type { Branch } from '../../types';
 import { buildComputerName } from '../../lib/naming';
 import { STATUSES } from '../../lib/ham';
 import DeptCodePicker from '../DeptCodePicker';
+import DeptSelect from '../DeptSelect';
 import { Button, Field, RHFCheck, SectionCard, Select, TextInput } from '../ui';
 import type { FormValues } from './types';
 
@@ -19,32 +21,30 @@ interface Props {
 // ---------------------------------------------------------------------------
 
 export function UserSection({ form, branches }: Props) {
-  const { register } = form;
+  const { register, control, setValue } = form;
+  const department = useWatch({ control, name: 'user.department' }) ?? '';
   return (
-    <SectionCard title="User & Branch Info" subtitle="AD sync target — Global ID, e-mail, department and branch are refreshed from Active Directory later">
+    <SectionCard title="User & Site Info" subtitle="AD sync target — Global ID, e-mail, department and site are refreshed from Active Directory later">
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label="User name" required>
           <TextInput {...register('user.userName', { required: 'User name is required' })} />
         </Field>
-        <Field label="Global ID (GAY)">
+        <Field label="Global ID (GAY) / Windows login">
           <TextInput {...register('user.globalId')} placeholder="e.g. GAY000123" />
-        </Field>
-        <Field label="Window login">
-          <TextInput {...register('user.windowLogin')} />
         </Field>
         <Field label="Email">
           <TextInput type="email" {...register('user.email', { pattern: { value: /^[^@\s]+@[^@\s]+\.[^@\s]+$/, message: 'Invalid e-mail' } })} placeholder="name@seid.sharp-world.com" />
         </Field>
-        <Field label="Dept / branch" className="sm:col-span-2">
+        <Field label="Site" className="sm:col-span-2">
           <Select {...register('user.branchId')}>
-            <option value="">— select branch —</option>
+            <option value="">— select site —</option>
             {branches.map((b) => (
               <option key={b.id} value={b.id}>{b.name}{b.code ? ` (${b.code})` : ''}</option>
             ))}
           </Select>
         </Field>
         <Field label="Department">
-          <TextInput {...register('user.department')} />
+          <DeptSelect value={department} onChange={(d) => setValue('user.department', d, { shouldDirty: true })} />
         </Field>
       </div>
     </SectionCard>

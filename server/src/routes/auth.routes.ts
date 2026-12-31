@@ -20,7 +20,7 @@ authRouter.post(
     if (!account || !(await verifyPassword(password, account.passwordHash))) {
       throw new ApiError(401, 'Invalid username or password');
     }
-    const token = signToken({ sub: account.id, username: account.username, role: account.role, name: account.displayName });
+    const token = signToken({ sub: account.id, username: account.username, role: account.role, name: account.displayName, email: account.email });
     res.json({
       token,
       account: { username: account.username, role: account.role, displayName: account.displayName, email: account.email },

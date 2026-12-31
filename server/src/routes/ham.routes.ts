@@ -32,7 +32,7 @@ import { prisma } from '../lib/prisma.js';
 // ---------------------------------------------------------------------------
 
 export const hamRouter = Router();
-hamRouter.use(requireAuth);
+hamRouter.use(requireAuth, requireRole('ADMIN'));
 
 const who = (req: Request) => (req as AuthedRequest).account?.name ?? 'staff';
 const write = requireRole('ENGINEER', 'ADMIN');

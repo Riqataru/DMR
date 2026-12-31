@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { LabelFace, LabelPreview } from '../components/ham/LabelPreview';
 import { Button, PageHero, Select } from '../components/ui';
-import { fallbackStore, migrateProfile, type LabelProfile, type LabelProfileStore } from '../lib/labelProfiles';
+import {
+  autoBaseUrl, fallbackStore, migrateProfile, publicBase,
+  type LabelProfile, type LabelProfileStore,
+} from '../lib/labelProfiles';
 import type { LabelItem } from '../types';
 
 // ---------------------------------------------------------------------------
@@ -21,9 +24,14 @@ export default function LabelsPage() {
   const [store, setStore] = useState<LabelProfileStore | null>(null);
   const [profileId, setProfileId] = useState<string>(params.get('profile') ?? '');
   const [error, setError] = useState<string | null>(null);
+  const [netPreferred, setNetPreferred] = useState<string | null>(null);
   const { isAdmin } = useAuth();
   const origin = window.location.origin;
   const key = ids.join(',');
+
+  useEffect(() => {
+    api.netHost().then((n) => setNetPreferred(n.preferred)).catch(() => setNetPreferred(null));
+  }, []);
 
   useEffect(() => {
     api.ham.labels(key ? key.split(',') : []).then(setItems).catch((e) => setError(e instanceof Error ? e.message : String(e)));
@@ -41,6 +49,10 @@ export default function LabelsPage() {
 
   const profile: LabelProfile | undefined =
     store?.profiles.find((p) => p.id === profileId) ?? store?.profiles.find((p) => p.id === store?.activeId) ?? store?.profiles[0];
+
+  const autoBase = useMemo(() => autoBaseUrl(netPreferred, origin), [netPreferred, origin]);
+  const qrBase = profile ? publicBase(profile, origin, autoBase) : origin;
+  const qrLocal = qrBase.includes('localhost') || qrBase.includes('127.0.0.1');
 
   // Exact-stock page geometry while this sheet is mounted.
   useEffect(() => {
@@ -86,11 +98,19 @@ export default function LabelsPage() {
 
       {error && <div className="no-print rounded-xl bg-[#ffeceb] px-4 py-3 text-sm font-medium text-[#c62828]">{error}</div>}
 
+      {profile && profile.qr.enabled && qrLocal && (
+        <div className="no-print rounded-xl bg-[#fff6e5] px-4 py-3 text-[13px] font-medium leading-relaxed text-[#8a5b00]">
+          These labels would encode {qrBase} — a phone scanning them cannot reach localhost. The base URL mode is
+          {profile.qr.baseUrl.trim() === 'auto' ? '“auto” but the server reported no network address' : '“this browser”'};
+          switch it to auto or a fixed hostname in “Label & barcode settings”, or open this page on the network address.
+        </div>
+      )}
+
       {/* Screen sheet: zoomed previews so the team can eyeball before printing */}
       <div className="no-print flex flex-wrap gap-5">
         {items?.map((l) => (
           <div key={l.id} className="apple-card lift overflow-hidden rounded-2xl p-3">
-            <LabelPreview profile={profile ?? fallbackStore().profiles[0]} item={l} origin={origin} zoom={2} />
+            <LabelPreview profile={profile ?? fallbackStore().profiles[0]} item={l} origin={origin} zoom={2} autoBase={autoBase} />
           </div>
         ))}
       </div>
@@ -99,7 +119,7 @@ export default function LabelsPage() {
       <div className="print-sheet hidden">
         {items?.map((l) => (
           <div key={l.id} className="label-cell">
-            <LabelFace profile={profile ?? fallbackStore().profiles[0]} item={l} origin={origin} />
+            <LabelFace profile={profile ?? fallbackStore().profiles[0]} item={l} origin={origin} autoBase={autoBase} />
           </div>
         ))}
       </div>

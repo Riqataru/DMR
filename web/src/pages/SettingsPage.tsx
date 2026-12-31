@@ -61,6 +61,17 @@ export default function SettingsPage() {
       return 'Mail settings saved.';
     });
 
+  const saveOsticket = () =>
+    run('save-osticket', async () => {
+      const next = await api.saveSettings('osticket', {
+        'osticket.url': settings['osticket.url'],
+        'osticket.apiKey': settings['osticket.apiKey'],
+      });
+      setSettings(next);
+      return 'osTicket settings saved — new submissions will push job tickets.';
+    });
+  const testOsticket = () => run('test-osticket', async () => (await api.testOsticket()).message);
+
   const testAd = () => run('test-ad', async () => (await api.testAd()).message);
   const syncAd = () => run('sync-ad', async () => (await api.syncAd()).message);
   const testMail = () =>
@@ -152,6 +163,44 @@ export default function SettingsPage() {
         </div>
         <p className="mt-3 text-[12px] leading-relaxed text-[#86868b]">
           Without an SMTP host, mails are captured in the development outbox (server log) so flows stay testable.
+        </p>
+      </SectionCard>
+
+      <SectionCard
+        title="osTicket helpdesk"
+        subtitle="Job tickets pushed to the company osTicket (1.17.x) on every form submission"
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="osTicket base URL" className="sm:col-span-2">
+            <TextInput
+              value={settings['osticket.url']}
+              onChange={(e) => patch('osticket.url', e.target.value)}
+              placeholder="https://helpdesk.seid.sharp-world.com  (no /api suffix)"
+              className="font-mono"
+            />
+          </Field>
+          <Field label="API key (osTicket Admin → Manage → API)" className="sm:col-span-2">
+            <TextInput
+              type="password"
+              value={settings['osticket.apiKey']}
+              onChange={(e) => patch('osticket.apiKey', e.target.value)}
+              placeholder="unchanged if left masked"
+              className="font-mono"
+            />
+          </Field>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Button onClick={saveOsticket} disabled={!!busy}>{busy === 'save-osticket' ? 'Saving…' : 'Save osTicket settings'}</Button>
+          <Button variant="secondary" onClick={testOsticket} disabled={!!busy}>{busy === 'test-osticket' ? 'Testing…' : 'Send test ticket'}</Button>
+          <Badge tone={settings['osticket.url'] && settings['osticket.apiKey'] ? 'green' : 'slate'}>
+            {settings['osticket.url'] && settings['osticket.apiKey'] ? 'configured' : 'not configured'}
+          </Badge>
+        </div>
+        <p className="mt-3 text-[12px] leading-relaxed text-[#86868b]">
+          Each submission POSTs to <span className="font-mono">{"{URL}"}/api/tickets.json</span> with the X-API-Key header;
+          the returned ticket number is stored on the request and shown in the queues. Without a URL + key the push is
+          skipped and the helpdesk e-mail path still opens the job ticket. “Send test ticket” creates one real
+          <em> [test]</em> ticket so you can confirm the key works — close it in osTicket afterwards.
         </p>
       </SectionCard>
 

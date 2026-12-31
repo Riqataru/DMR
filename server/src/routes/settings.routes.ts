@@ -5,6 +5,7 @@ import { requireAuth, requireRole } from '../lib/auth.js';
 import { applySettingsPatch, getSettings, publicView, SETTING_GROUPS, type SettingGroup } from '../services/settings.service.js';
 import { syncFromAd, testAdConnection } from '../services/ad.service.js';
 import { sendMail } from '../services/mail.service.js';
+import { createOsTicket } from '../services/osticket.service.js';
 
 // ---------------------------------------------------------------------------
 // System settings (admin only): AD sync + SMTP configuration, editable at
@@ -53,12 +54,36 @@ settingsRouter.post(
   }),
 );
 
+// POST /api/settings/osticket/test - push a probe ticket through the saved
+// URL + API key. Creates a real "[test]" ticket in the helpdesk queue.
+settingsRouter.post(
+  '/osticket/test',
+  asyncHandler(async (req, res) => {
+    const account = (req as unknown as { account?: { email?: string | null; name?: string } }).account;
+    const result = await createOsTicket({
+      name: account?.name ?? 'MIS INFRA FORM',
+      email: account?.email || 'mis-noreply@seid.sharp-world.com',
+      subject: 'MIS INFRA FORM — osTicket connection test',
+      message: '<p>Connection test from Settings › osTicket. This ticket can be closed.</p>',
+    });
+    res.json({
+      ok: result.created,
+      message: !result.configured
+        ? 'osTicket is not configured — set the helpdesk URL and API key first.'
+        : result.created
+          ? `Ticket #${result.ticketId} created in the helpdesk queue.`
+          : `osTicket rejected the request: ${result.error ?? 'unknown error'}`,
+      ticketId: result.ticketId,
+    });
+  }),
+);
+
 // POST /api/settings/mail/test - send a probe mail to the caller's address
 settingsRouter.post(
   '/mail/test',
   asyncHandler(async (req, res) => {
     const { to } = z.object({ to: z.string().email() }).parse(req.body);
-    const ok = await sendMail(to, 'DMR Digitalized — mail settings test', '<p>Mail configuration works.</p>', 'Mail configuration works.');
+    const ok = await sendMail(to, 'MIS INFRA FORM — mail settings test', '<p>Mail configuration works.</p>', 'Mail configuration works.');
     res.json({ ok, message: ok ? `Test mail queued/sent to ${to}` : 'SMTP server rejected the message — check host/credentials' });
   }),
 );

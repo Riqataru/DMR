@@ -15,7 +15,7 @@ const upload = multer({
 });
 
 // GET /api/csv/template - downloadable CSV template matching import columns
-csvRouter.get('/template', (_req, res) => {
+csvRouter.get('/template', requireAuth, requireRole('ADMIN'), (_req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="dmr-import-template.csv"');
   res.send('' + buildTemplateCsv());
@@ -25,6 +25,7 @@ csvRouter.get('/template', (_req, res) => {
 csvRouter.get(
   '/export',
   requireAuth,
+  requireRole('ADMIN'),
   asyncHandler(async (req, res) => {
     const idsParam = typeof req.query.ids === 'string' ? req.query.ids : '';
     const ids = idsParam.split(',').map((s) => s.trim()).filter(Boolean);

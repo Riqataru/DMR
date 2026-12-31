@@ -164,6 +164,7 @@ export interface DmrRequest {
   misEngineer: string | null;
   misEngineerId: string | null;
   status: DmrStatus;
+  osTicketId: string | null;
   statusHistory: { status: string; at: string; by: string }[] | null;
   signatureUser: string | null;
   signatureHeadDept: string | null;
@@ -174,6 +175,8 @@ export interface DmrRequest {
   asset?: Asset | null;
   user?: User | null;
   userId: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Paginated<T> {
@@ -352,6 +355,8 @@ export interface AdStatus {
   baseDn: string | null;
   domain: string;
   attributeMap: Record<string, string>;
+  /** Background refresh cadence (minutes) the server re-pulls AD on. */
+  autoSyncMinutes?: number;
   message: string;
 }
 
@@ -366,8 +371,8 @@ export interface LoginAccount {
 
 export type SettingsMap = Record<string, string>;
 
-/** dept name -> ranked [code, occurrences] pairs, from the real asset list */
+/** dept name -> official section codes, first one is the default */
 export interface DeptCodeReference {
-  departments: Record<string, [string, number][]>;
+  departments: Record<string, string[]>;
   primary: Record<string, string>;
 }

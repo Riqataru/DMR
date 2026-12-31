@@ -157,6 +157,7 @@ export default function UsersPage() {
           </Field>
           <Field label="Role">
             <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
+              <option value="USER">USER — file Wi-Fi / Share Folder requests, follow own status</option>
               <option value="ENGINEER">ENGINEER — complete DMRs, manage assets</option>
               <option value="PROCUREMENT">PROCUREMENT — goods-receipt register</option>
               <option value="ADMIN">ADMIN — everything + users, settings, bulk import</option>
@@ -179,6 +180,7 @@ export default function UsersPage() {
           </Field>
           <Field label="Role">
             <Select value={editForm.role} onChange={(e) => setEditForm({ ...editForm, role: e.target.value as Role })}>
+              <option value="USER">USER</option>
               <option value="ENGINEER">ENGINEER</option>
               <option value="PROCUREMENT">PROCUREMENT</option>
               <option value="ADMIN">ADMIN</option>

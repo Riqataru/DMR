@@ -2,11 +2,13 @@ import type { ReactNode } from 'react';
 import type { Asset } from '../types';
 import { Badge, Modal, statusTone } from './ui';
 
-function Row({ label, value }: { label: string; value: ReactNode }) {
+/** `muted` renders the value greyed — used for AD-sourced fields that are
+ *  read-only in this view (they come from the directory sync, not the form). */
+function Row({ label, value, muted }: { label: string; value: ReactNode; muted?: boolean }) {
   return (
     <div className="flex justify-between gap-4 py-1 text-[13px]">
-      <span className="shrink-0 text-[#6e6e73]">{label}</span>
-      <span className="text-right font-medium text-[#1d1d1f]">{value ?? '—'}</span>
+      <span className={`shrink-0 ${muted ? 'text-[#a1a1a6]' : 'text-[#6e6e73]'}`}>{label}</span>
+      <span className={`text-right font-medium ${muted ? 'text-[#86868b]' : 'text-[#1d1d1f]'}`}>{value ?? '—'}</span>
     </div>
   );
 }
@@ -29,14 +31,22 @@ export default function AssetDetailModal({ asset, onClose, onEdit }: { asset: As
   return (
     <Modal open onClose={onClose} title={`Asset · ${asset.computerName}`} wide>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Group title="User & Branch (AD sync target)">
-          <Row label="User name" value={asset.user?.userName} />
-          <Row label="Global ID (GAY)" value={asset.user?.globalId} />
-          <Row label="Window login" value={asset.user?.windowLogin} />
-          <Row label="Email" value={asset.user?.email} />
-          <Row label="Department" value={asset.user?.department} />
-          <Row label="Branch" value={asset.branch?.name ?? asset.user?.branch?.name} />
-          <Row label="AD last sync" value={asset.adLastSyncedAt ? new Date(asset.adLastSyncedAt).toLocaleString() : 'never'} />
+        <Group title="User & Site · naming from AD (read-only)">
+          <Row muted label="Naming in AD (computer object)" value={asset.computerName} />
+          <Row muted label="User name (AD cn)" value={asset.user?.userName} />
+          <Row muted label="Global ID (GAY) / Windows login" value={asset.user?.globalId} />
+          <Row muted label="Email" value={asset.user?.email} />
+          <Row muted label="Department" value={asset.user?.department} />
+          <Row muted label="Site" value={asset.branch?.name ?? asset.user?.branch?.name} />
+          <Row
+            muted
+            label="AD distinguished name"
+            value={<span className="break-all font-mono text-[11px]">{asset.user?.adDistinguishedName ?? '—'}</span>}
+          />
+          <Row muted label="AD last sync" value={asset.adLastSyncedAt ? new Date(asset.adLastSyncedAt).toLocaleString() : 'never'} />
+          <p className="mt-2 text-[11px] leading-relaxed text-[#86868b]">
+            Greyed fields mirror the directory and refresh with the 5-minute AD sync — they are not edited here.
+          </p>
         </Group>
         <Group title="Hardware">
           <Row label="Model" value={asset.model} />

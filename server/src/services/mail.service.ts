@@ -149,12 +149,12 @@ export async function sendHelpdeskTicket(params: {
   </div>
   <div style="padding:20px">
     <p>MIS Helpdesk,</p>
-    <p>A Data Maintenance Request (MIS-FORM-006) was submitted through <strong>DMR Digitalized</strong>.
+    <p>A Data Maintenance Request (MIS-FORM-006) was submitted through <strong>MIS INFRA FORM</strong>.
        This e-mail opens the job ticket — the details below are the user-filled section of the form.</p>
     <table style="font-size:14px;border-collapse:collapse">${rows}</table>
     <p style="margin-top:16px;color:#64748b;font-size:13px">
       Reply-To is the requester. The MIS engineer completes the hardware, network, OS, security and
-      software sections in DMR Digitalized and progresses the ticket status there.
+      software sections in MIS INFRA FORM and progresses the ticket status there.
     </p>
   </div>
 </div>`;

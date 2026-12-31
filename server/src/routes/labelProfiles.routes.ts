@@ -19,9 +19,11 @@ const lineSchema = z.object({
   key: lineKey,
   show: z.boolean(),
   bold: z.boolean(),
-  sizePt: z.number().min(4).max(14),
+  sizePt: z.number().min(4).max(24),
   xMm: posMm,
   yMm: posMm,
+  rotation: z.number().min(-360).max(360).default(0),
+  align: z.enum(['left', 'center', 'right']).default('left'),
 });
 
 const profileSchema = z.object({
@@ -40,6 +42,7 @@ const profileSchema = z.object({
     quietModules: z.number().int().min(0).max(8),
     data: z.enum(['url', 'name', 'custom']),
     custom: z.string().max(200),
+    baseUrl: z.string().max(200),
     xMm: posMm,
     yMm: posMm,
   }),
@@ -67,13 +70,13 @@ export function defaultLabelProfiles(): LabelProfileStore {
         heightMm: 35,
         gapMm: 3,
         font: 'sans',
-        qr: { enabled: true, ecc: 'M', sizeMm: 18, quietModules: 2, data: 'url', custom: '', xMm: 2, yMm: 2 },
+        qr: { enabled: true, ecc: 'M', sizeMm: 18, quietModules: 2, data: 'url', custom: '', baseUrl: '', xMm: 2, yMm: 2 },
         lines: [
-          { key: 'name', show: true, bold: true, sizePt: 10, xMm: 22, yMm: 2.5 },
-          { key: 'model', show: true, bold: false, sizePt: 7, xMm: 22, yMm: 7.5 },
-          { key: 'sn', show: true, bold: false, sizePt: 7, xMm: 22, yMm: 11 },
-          { key: 'branch', show: true, bold: false, sizePt: 6.5, xMm: 22, yMm: 14.5 },
-          { key: 'holder', show: true, bold: false, sizePt: 6.5, xMm: 22, yMm: 17.5 },
+          { key: 'name', show: true, bold: true, sizePt: 10, xMm: 22, yMm: 2.5, rotation: 0, align: 'left' },
+          { key: 'model', show: true, bold: false, sizePt: 7, xMm: 22, yMm: 7.5, rotation: 0, align: 'left' },
+          { key: 'sn', show: true, bold: false, sizePt: 7, xMm: 22, yMm: 11, rotation: 0, align: 'left' },
+          { key: 'branch', show: true, bold: false, sizePt: 6.5, xMm: 22, yMm: 14.5, rotation: 0, align: 'left' },
+          { key: 'holder', show: true, bold: false, sizePt: 6.5, xMm: 22, yMm: 17.5, rotation: 0, align: 'left' },
         ],
       },
     ],
@@ -81,7 +84,7 @@ export function defaultLabelProfiles(): LabelProfileStore {
 }
 
 export const labelProfilesRouter = Router();
-labelProfilesRouter.use(requireAuth);
+labelProfilesRouter.use(requireAuth, requireRole('ADMIN'));
 
 async function readStore(): Promise<LabelProfileStore> {
   const row = await prisma.systemSetting.findUnique({ where: { key: SETTING_KEY } });
@@ -109,8 +112,14 @@ function sanitizeRaw(raw: any): any {
     profiles: raw.profiles.map((p: any) => {
       const qr = p?.qr ? { ...p.qr, data: p.qr.data === 'tag' ? 'name' : p.qr.data } : p?.qr;
       if (qr) {
+        if (typeof qr.baseUrl !== 'string') qr.baseUrl = '';
         if (typeof qr.xMm !== 'number') qr.xMm = 2;
         if (typeof qr.yMm !== 'number') qr.yMm = 2;
+        // Clamp sizes into the schema range so one odd number in a saved blob
+        // cannot fail validation and drop the whole store back to defaults.
+        if (typeof qr.sizeMm !== 'number') qr.sizeMm = 18;
+        qr.sizeMm = Math.min(60, Math.max(8, qr.sizeMm));
+        if (typeof qr.quietModules !== 'number') qr.quietModules = 2;
       }
       const lines = Array.isArray(p?.lines) ? p.lines.filter((l: any) => LINE_KEYS.has(l?.key)) : p?.lines;
       if (Array.isArray(lines)) {
@@ -120,7 +129,13 @@ function sanitizeRaw(raw: any): any {
         for (const l of lines) {
           if (typeof l.xMm !== 'number') l.xMm = colX;
           if (typeof l.yMm !== 'number') l.yMm = snap(y);
-          y = Math.max(y, l.yMm) + (l.sizePt ?? 7) * 0.3528 * 1.32 + 0.8;
+          if (typeof l.rotation !== 'number') l.rotation = 0;
+          if (!['left', 'center', 'right'].includes(l.align)) l.align = 'left';
+          if (typeof l.show !== 'boolean') l.show = true;
+          if (typeof l.bold !== 'boolean') l.bold = false;
+          if (typeof l.sizePt !== 'number') l.sizePt = 7;
+          l.sizePt = Math.min(24, Math.max(4, l.sizePt));
+          y = Math.max(y, l.yMm) + l.sizePt * 0.3528 * 1.32 + 0.8;
         }
       }
       return { ...p, qr, lines };

@@ -31,7 +31,9 @@ const recordSchema = z.object({
 });
 
 export const procurementRouter = Router();
-procurementRouter.use(requireAuth);
+// Procurement ledger: the PROCUREMENT role and admins only — engineers and
+// general users never see purchase data.
+procurementRouter.use(requireAuth, requireRole('PROCUREMENT', 'ADMIN'));
 
 const who = (req: AuthedRequest) => req.account?.name ?? req.account?.username ?? 'staff';
 const write = requireRole('PROCUREMENT', 'ADMIN');
